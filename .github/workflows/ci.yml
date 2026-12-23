@@ -37,10 +37,21 @@ jobs:
         with: { flutter-version: 3.50.4, cache: true }
       - run: flutter build apk --debug --dart-define-from-file=env/example.json
   ios:
-    runs-on: macos-latest
+    runs-on: macos-26-intel # The Apple silicon runners were out of capacity.
+    timeout-minutes: 45
     defaults: { run: { working-directory: app } }
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with: { flutter-version: 3.50.4, cache: true }
-      - run: flutter build ios --release --no-codesign --dart-define-from-file=env/example.json
+      - name: Build for iOS
+        shell: bash
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign --dart-define-from-file=env/example.json 2>&1 | tee build.log
+      - name: Show the build error
+        if: failure()
+        shell: bash
+        run: |
+          [ -f build.log ] || exit 0
+          grep -iE "error|requires|failed" build.log | sort -u | head -8 | cut -c1-400 | sed 's/^/::error::/' || true
