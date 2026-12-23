@@ -1,0 +1,210 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:paceon/core/format.dart';
+import 'package:paceon/core/providers.dart';
+import 'package:paceon/core/router.dart';
+import 'package:paceon/core/shell.dart';
+import 'package:paceon/core/sport.dart';
+import 'package:paceon/core/theme.dart';
+import 'package:paceon/core/widgets/charts.dart';
+import 'package:paceon/core/widgets/ui.dart';
+import 'package:paceon/features/auth/auth_screens.dart';
+import 'package:paceon/features/auth/auth_service.dart';
+import 'package:paceon/features/record/engine/track.dart';
+import 'package:paceon/features/record/engine/track_engine.dart';
+import 'package:paceon/features/record/record_screen.dart';
+
+class FakeAuth implements AuthService {
+  final calls = <String>[];
+  @override
+  Future<void> signUp(String email, String password) async => calls.add('signUp $email');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+Widget host(Widget child, {Brightness b = Brightness.dark, FakeAuth? auth}) => ProviderScope(
+  overrides: [if (auth != null) authServiceProvider.overrideWithValue(auth)],
+  child: MaterialApp(theme: buildTheme(b), home: child),
+);
+
+void main() {
+  test('routing: every state leads to the right place', () {
+    const me = AsyncData<Me?>(Me(profile: {'id': 'x'}, settings: {})),
+        none = AsyncData<Me?>(null),
+        loading = AsyncLoading<Me?>();
+    String? go(String at, {bool signedIn = true, bool resetting = false, AsyncValue<Me?> m = me}) =>
+        guard(at: at, signedIn: signedIn, resetting: resetting, me: m);
+    expect(go('/home', signedIn: false), '/welcome');
+    expect(go('/settings/delete', signedIn: false), '/welcome');
+    expect(go('/sign-in', signedIn: false), isNull);
+    expect(go('/welcome', m: loading), '/loading');
+    expect(go('/home', m: none), '/create-profile');
+    expect(go('/create-profile', m: none), isNull);
+    expect(go('/verify'), '/home');
+    expect(go('/home'), isNull);
+    expect(go('/verify-reset', resetting: true), '/new-password');
+    expect(go('/new-password', resetting: true, m: loading), isNull);
+  });
+
+  test('units and formats', () {
+    const m = Units(), i = Units(imperial: true);
+    expect(m.distance(9999), '9.99', reason: 'never rounds up to a distance not covered');
+    expect(i.distance(1609.344), '1.00');
+    expect(m.pace(1000 / 300), '5:00');
+    expect(i.pace(1609.344 / 480), '8:00');
+    expect(m.pace(0), '--:--');
+    expect(m.speed(10), '36.0');
+    expect(i.climb(100), '328');
+    expect(formatDuration(59.9), '0:59');
+    expect(formatDuration(3661), '1:01:01');
+    expect(formatLongDuration(3 * 3600 + 300), '3h 05m');
+    final now = DateTime(2026, 3, 1, 0, 30);
+    expect(formatWhen(DateTime(2026, 2, 28, 23, 50), now: now), startsWith('Yesterday'));
+  });
+
+  test('chart steps are round', () {
+    expect(
+      [
+        for (final s in [0.0, 0.7, 4.0, 9.0, 37.0, 420.0]) niceInterval(s),
+      ],
+      [1, 0.2, 1, 5, 10, 200],
+    );
+  });
+
+  test('pace steps are whole minutes and seconds', () {
+    expect(
+      [
+        for (final s in [12.0, 70.0, 400.0, 900.0]) paceInterval(s),
+      ],
+      [5, 30, 120, 300],
+    );
+  });
+
+  testWidgets('sign-up validates before sending', (t) async {
+    final auth = FakeAuth();
+    await t.pumpWidget(host(const SignUpScreen(), auth: auth));
+    await t.enterText(find.byType(TextFormField).first, 'not-an-email');
+    await t.enterText(find.byType(TextFormField).last, 'short');
+    await t.tap(find.text('Create account').last);
+    await t.pump();
+    expect(find.textContaining('Enter an email address'), findsOneWidget);
+    expect(find.text('Use at least 8 characters with letters and numbers'), findsOneWidget);
+    expect(auth.calls, isEmpty);
+  });
+
+  testWidgets('a failing button reports the problem and can be used again', (t) async {
+    var n = 0;
+    await t.pumpWidget(
+      host(
+        Scaffold(
+          body: ActionButton(
+            'Go',
+            onPressed: () async {
+              n++;
+              throw Exception('SocketException');
+            },
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('Go'));
+    await t.pump();
+    expect(find.textContaining('could not be reached'), findsOneWidget);
+    await t.tap(find.text('Go'));
+    await t.pump();
+    expect(n, 2);
+  });
+
+  testWidgets('paged list: loads pages, then shows errors with a retry', (t) async {
+    var fail = true;
+    await t.pumpWidget(
+      host(
+        Scaffold(
+          body: PagedList<int>(
+            pageSize: 20,
+            load: (l) async =>
+                fail ? throw Exception('boom') : [for (var i = l.length; i < l.length + 20 && i < 45; i++) i],
+            itemBuilder: (_, i) => SizedBox(height: 60, child: Text('item $i')),
+            empty: const Text('empty'),
+          ),
+        ),
+      ),
+    );
+    await t.pump();
+    expect(find.text('This did not load'), findsOneWidget);
+    fail = false;
+    await t.tap(find.text('Try again'));
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('item 44'), 400, scrollable: find.byType(Scrollable).first);
+    expect(find.text('item 44'), findsOneWidget);
+  });
+
+  testWidgets('the navigation bar stays a bar and leaves room for the screen', (t) async {
+    final went = <int>[];
+    await t.pumpWidget(
+      host(
+        Scaffold(
+          body: const Placeholder(),
+          bottomNavigationBar: NavBar(current: 0, onSelect: went.add, onRecord: () => went.add(-1)),
+        ),
+      ),
+    );
+    expect(t.getSize(find.byType(NavBar)).height, lessThan(90));
+    await t.tap(find.text('Progress'));
+    await t.tap(find.bySemanticsLabel('Record an activity'));
+    expect(went, [2, -1]);
+
+    // A screen reader activates the control itself, not a point on the screen.
+    final handle = t.ensureSemantics();
+    went.clear();
+    for (final label in ['Home', 'Explore', 'Record an activity', 'Progress', 'Profile']) {
+      t.semantics.tap(find.semantics.byLabel(label));
+    }
+    await t.pump();
+    expect(went, [0, 1, -1, 2, 3]);
+    handle.dispose();
+  });
+
+  for (final b in Brightness.values) {
+    testWidgets('live figures fit a small phone with large text (${b.name})', (t) async {
+      t.view
+        ..physicalSize = const Size(320, 640)
+        ..devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      const t0 = 1766500000000;
+      final e = TrackEngine(Sport.run)..start(t0);
+      for (var s = 0; s <= 40000; s += 20) {
+        e.onFix(
+          Fix(timeMs: t0 + s * 1000, lat: 0, lng: s * 2.9 / 111195, accuracy: 5, speed: 2.9, altitude: 1600),
+          t0 + s * 1000,
+        );
+      }
+      await t.pumpWidget(
+        host(
+          b: b,
+          MediaQuery(
+            data: const MediaQueryData(size: Size(320, 640), textScaler: TextScaler.linear(1.6)),
+            child: Scaffold(
+              body: SingleChildScrollView(
+                child: LiveStats(engine: e, now: t0 + 40000000, units: const Units()),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(t.takeException(), isNull);
+      expect(find.textContaining('116.00', findRichText: true), findsOneWidget);
+      expect(find.textContaining('11:06:40', findRichText: true), findsOneWidget);
+    });
+
+    testWidgets('text contrast and touch targets (${b.name})', (t) async {
+      final handle = t.ensureSemantics();
+      await t.pumpWidget(host(b: b, const SignInScreen(), auth: FakeAuth()));
+      await expectLater(t, meetsGuideline(textContrastGuideline));
+      await expectLater(t, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+      handle.dispose();
+    });
+  }
+}

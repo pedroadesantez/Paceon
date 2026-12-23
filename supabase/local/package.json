@@ -1,0 +1,7 @@
+{
+  "name": "paceon-local-backend",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": { "@electric-sql/pglite": "0.6.4", "@electric-sql/pglite-postgis": "0.3.4", "@electric-sql/pglite-socket": "0.3.5" }
+}

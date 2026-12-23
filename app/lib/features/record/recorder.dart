@@ -1,0 +1,214 @@
+import 'dart:async';
+
+import '../../core/sport.dart';
+import '../sync/local_store.dart';
+import 'engine/track.dart';
+import 'engine/track_engine.dart';
+
+/// Where readings come from. The app uses the phone's GPS; tests use a script.
+abstract interface class LocationSource {
+  /// [recording] asks for delivery that continues with the screen off.
+  Stream<Fix> watch(Sport sport, {required bool recording});
+}
+
+/// Joins the engine to storage. Every accepted point and every state change is written
+/// before the next one is handled, so a crash loses at most the reading in flight.
+class Recorder {
+  Recorder({required this.store, required this.source, required this.newId, int Function()? now})
+    : now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
+
+  final LocalStore store;
+  final LocationSource source;
+  final String Function() newId;
+  final int Function() now;
+
+  TrackEngine engine = TrackEngine(Sport.run);
+  String? id;
+  Fix? lastFix;
+
+  /// Problems from the location stream or from storage. Null when all is well.
+  Object? locationError, storageError;
+
+  final _changes = StreamController<void>.broadcast();
+  Stream<void> get changes => _changes.stream;
+  // ignore: cancel_subscriptions, cancelled in _stopListening
+  StreamSubscription<Fix>? _sub;
+  Future<void> _writes = Future.value();
+  Timer? _retry;
+  bool _wantLocation = false;
+
+  RecordPhase get phase => engine.phase;
+  bool get active => phase == RecordPhase.recording || phase == RecordPhase.paused;
+
+  /// Warms up the GPS before Start so the first point is a good one.
+  Future<void> prepare(Sport sport) async {
+    if (active) return;
+    engine = TrackEngine(sport);
+    id = null;
+    await _listen(recording: false);
+  }
+
+  Future<void> start({required String userId, required String title, required String visibility}) async {
+    final t = now(), newRecording = newId();
+    await store.createRecording(
+      id: newRecording,
+      userId: userId,
+      sport: engine.sport,
+      title: title,
+      visibility: visibility,
+      startedMs: t,
+    );
+    id = newRecording;
+    storageError = null;
+    engine.start(t);
+    _changes.add(null);
+    await _listen(recording: true);
+  }
+
+  Future<void> pause() async {
+    engine.pause(now());
+    _changes.add(null);
+    await _saveClock();
+  }
+
+  Future<void> resume() async {
+    engine.resume(now());
+    _changes.add(null);
+    await _saveClock();
+    if (_sub == null) await _listen(recording: true);
+  }
+
+  /// Stops the clock. The recording is kept until it is saved or discarded.
+  Future<void> stop() => pause();
+
+  Future<String> save({
+    required String title,
+    required String description,
+    required String visibility,
+    required Sport sport,
+  }) async {
+    final saved = id!;
+    engine.finish(now());
+    await _stopListening();
+    await _writes;
+    await store.finishRecording(
+      saved,
+      endedMs: engine.endedMs!,
+      activeMs: engine.activeMsStored,
+      title: title,
+      description: description,
+      visibility: visibility,
+      sport: sport,
+    );
+    _reset();
+    return saved;
+  }
+
+  Future<void> discard() async {
+    final gone = id;
+    await _stopListening();
+    await _writes;
+    if (gone != null) await store.deleteRecording(gone);
+    _reset();
+  }
+
+  /// Picks up an interrupted recording, paused, with time counted up to its last point.
+  Future<bool> recover(String userId) async {
+    if (active) return false;
+    final r = await store.unfinished(userId);
+    if (r == null) return false;
+    final points = await store.points(r.id);
+    final resumed = r.resumedMs;
+    final lastMs = points.isEmpty ? r.startedMs : points.last.timeMs;
+    engine = TrackEngine.restore(
+      sport: r.sport,
+      startedMs: r.startedMs,
+      activeMs: r.activeMs + (resumed == null || lastMs < resumed ? 0 : lastMs - resumed),
+      segment: r.segment,
+      points: points,
+      mocked: r.mocked,
+    );
+    id = r.id;
+    await _saveClock();
+    _changes.add(null);
+    return true;
+  }
+
+  /// Stops GPS when the record screen closes, unless an activity is under way.
+  Future<void> release() async {
+    if (!active) await _stopListening();
+  }
+
+  Future<void> dispose() async {
+    await _stopListening();
+    await _changes.close();
+  }
+
+  void _reset() {
+    engine = TrackEngine(engine.sport);
+    id = null;
+    _changes.add(null);
+  }
+
+  Future<void> _saveClock() {
+    final current = id;
+    if (current == null) return Future.value();
+    final activeMs = engine.activeMsStored, resumedMs = engine.resumedMs;
+    return _write(() => store.setClock(current, activeMs: activeMs, resumedMs: resumedMs));
+  }
+
+  Future<void> _listen({required bool recording}) async {
+    await _stopListening();
+    _wantLocation = true;
+    locationError = null;
+    _sub = source
+        .watch(engine.sport, recording: recording)
+        .listen(
+          _onFix,
+          onError: (Object e) {
+            locationError = e;
+            _changes.add(null);
+            _retryLater(recording);
+          },
+          onDone: () => _retryLater(recording),
+        );
+  }
+
+  /// GPS may be switched off mid-activity. The clock keeps running; keep trying to reconnect.
+  void _retryLater(bool recording) {
+    if (!_wantLocation) return;
+    _retry?.cancel();
+    _retry = Timer(const Duration(seconds: 5), () {
+      if (_wantLocation) unawaited(_listen(recording: recording));
+    });
+  }
+
+  Future<void> _stopListening() async {
+    _wantLocation = false;
+    _retry?.cancel();
+    final sub = _sub;
+    _sub = null;
+    await sub?.cancel();
+  }
+
+  void _onFix(Fix fix) {
+    lastFix = fix;
+    locationError = null;
+    if (engine.onFix(fix, now()) == FixOutcome.accepted) {
+      final current = id!, seq = engine.points.length - 1, p = engine.points.last;
+      final distance = engine.distance, mocked = engine.mocked;
+      unawaited(_write(() => store.addPoint(current, seq, p, distance, mocked)));
+    }
+    _changes.add(null);
+  }
+
+  Future<void> _write(Future<void> Function() job) => _writes = _writes
+      .then((_) => job())
+      .then<void>(
+        (_) => storageError = null,
+        onError: (Object e) {
+          storageError = e;
+          _changes.add(null);
+        },
+      );
+}

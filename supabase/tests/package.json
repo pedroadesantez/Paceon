@@ -1,0 +1,7 @@
+{
+  "name": "paceon-db-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "pretest": "node build-snapshot.mjs", "test": "node --test --test-concurrency=4" },
+  "devDependencies": { "@electric-sql/pglite": "0.6.4", "@electric-sql/pglite-postgis": "0.3.4" }
+}

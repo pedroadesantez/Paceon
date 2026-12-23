@@ -1,0 +1,4 @@
+storeFile=../paceon-release.jks
+storePassword=
+keyAlias=paceon
+keyPassword=

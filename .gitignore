@@ -1,0 +1,12 @@
+app/env/*.json
+!app/env/example.json
+!app/env/local-emulator.json
+*.jks
+*.keystore
+key.properties
+.env
+.env.*
+node_modules/
+supabase/.temp/
+supabase/.branches/
+.DS_Store

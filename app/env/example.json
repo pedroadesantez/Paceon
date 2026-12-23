@@ -1,0 +1,6 @@
+{
+  "SUPABASE_URL": "https://YOUR-PROJECT.supabase.co",
+  "SUPABASE_KEY": "YOUR-PUBLISHABLE-OR-ANON-KEY",
+  "MAP_STYLE_LIGHT": "https://tiles.openfreemap.org/styles/positron",
+  "MAP_STYLE_DARK": "https://tiles.openfreemap.org/styles/dark"
+}
