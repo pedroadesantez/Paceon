@@ -103,6 +103,9 @@ TextStyle display(double size, {Color? color, FontWeight weight = FontWeight.w70
   fontFeatures: _tabular,
 );
 
+/// A route to follow. Unlike the line being recorded, and readable on every map type.
+const plannedRouteColor = Color(0xFF3D8BFF);
+
 extension ThemeX on BuildContext {
   Palette get colors => Theme.of(this).extension<Palette>()!;
   TextTheme get text => Theme.of(this).textTheme;

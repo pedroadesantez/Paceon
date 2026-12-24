@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 
 import '../../core/format.dart';
+import 'engine/route_follower.dart';
 import 'engine/track_engine.dart';
 import 'recorder.dart';
 
@@ -56,6 +57,16 @@ class VoiceCues {
   }
 }
 
+/// What to say when someone reaches, leaves or completes the route they follow.
+String? routeCue(RouteStatus? before, RouteStatus? now) => before == now
+    ? null
+    : switch (now) {
+        RouteStatus.on => before == RouteStatus.off ? 'Back on route' : 'You are on the route',
+        RouteStatus.off => 'Off route',
+        RouteStatus.finished => 'Route finished',
+        _ => null,
+      };
+
 /// Speaks during a recording, whichever screen is open and with the phone locked.
 class VoiceCoach {
   VoiceCoach(this._recorder, {required this.say, required this.units}) {
@@ -69,6 +80,8 @@ class VoiceCoach {
   late final StreamSubscription<void> _sub;
   String? _id;
   VoiceCues _cues = VoiceCues();
+  RouteFollower? _route;
+  RouteStatus? _status;
 
   void _onChange() {
     if (!_recorder.active) {
@@ -78,10 +91,18 @@ class VoiceCoach {
     if (_id != _recorder.id) {
       _id = _recorder.id;
       _cues = VoiceCues();
+      _route = null;
     }
+    final route = _recorder.following;
+    if (!identical(route, _route)) {
+      _route = route;
+      _status = route?.status;
+    }
+    final turn = routeCue(_status, route?.status);
+    _status = route?.status;
     // Also followed while silent, so switching the voice on does not announce old kilometres.
     final text = _cues.next(_recorder.engine, _recorder.now(), units());
-    if (text != null && enabled) say(text);
+    if (enabled && (text ?? turn) != null) say([?text, ?turn].join('. '));
   }
 
   Future<void> dispose() => _sub.cancel();
@@ -94,6 +115,8 @@ class DeviceVoice {
   Future<FlutterTts> _open() async {
     final tts = FlutterTts();
     await tts.setLanguage('en-US');
+    // Waits its turn, so "Off route" does not cut a kilometre short.
+    if (Platform.isAndroid) await tts.setQueueMode(1);
     if (Platform.isIOS) {
       await tts.setSharedInstance(true);
       await tts.setIosAudioCategory(IosTextToSpeechAudioCategory.playback, [

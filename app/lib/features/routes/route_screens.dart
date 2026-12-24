@@ -13,6 +13,7 @@ import '../../core/widgets/ui.dart';
 import '../activities/activity.dart';
 import '../activities/activity_screen.dart';
 import '../record/engine/geo.dart';
+import '../record/engine/route_follower.dart';
 import '../record/location_source.dart';
 import '../social/report_sheet.dart';
 import 'route_repository.dart';
@@ -262,8 +263,19 @@ class RouteScreen extends ConsumerWidget {
                       ),
                     const SizedBox(height: 20),
                     ActionButton(
+                      'Follow this route',
+                      icon: Icons.navigation_outlined,
+                      onPressed: () async {
+                        final recorder = ref.read(recorderProvider);
+                        if (!recorder.active) await recorder.prepare(r.sport);
+                        recorder.follow(PlannedRoute(id: r.id, name: r.name, polylines: r.polylines));
+                        if (context.mounted) unawaited(context.push('/record'));
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    ActionButton(
                       r.saved ? 'Remove from favourites' : 'Save to favourites',
-                      outlined: r.saved,
+                      outlined: true,
                       icon: r.saved ? Icons.bookmark_remove_outlined : Icons.bookmark_add_outlined,
                       onPressed: () async {
                         await repo.setSaved(id, !r.saved);

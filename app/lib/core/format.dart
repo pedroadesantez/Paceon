@@ -23,6 +23,12 @@ class Units {
 
   String distanceWithUnit(num metres, {int digits = 2}) => '${distance(metres, digits: digits)} $distanceLabel';
 
+  /// For distances around you: "230 m", "3.2 km", "400 ft", "1.1 mi".
+  String nearby(num metres) {
+    final small = imperial ? metres * 3.28084 : metres;
+    return small < 1000 ? '${small.round()} ${imperial ? 'ft' : 'm'}' : distanceWithUnit(metres, digits: 1);
+  }
+
   String pace(num metresPerSecond) {
     if (metresPerSecond < 0.2) return '--:--';
     final s = (distanceUnit / metresPerSecond).round();

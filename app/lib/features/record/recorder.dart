@@ -4,6 +4,7 @@ import 'dart:io';
 import '../../core/sport.dart';
 import '../sync/local_store.dart';
 import 'engine/geo.dart';
+import 'engine/route_follower.dart';
 import 'engine/track.dart';
 import 'engine/track_engine.dart';
 
@@ -35,6 +36,9 @@ class Recorder {
   /// Photos of the current recording. Each is stored at once, so a crash does not lose it.
   List<PendingPhoto> photos = const [];
 
+  /// The route being followed, if any.
+  RouteFollower? following;
+
   /// Problems from the location stream or from storage. Null when all is well.
   Object? locationError, storageError;
 
@@ -52,6 +56,19 @@ class Recorder {
 
   RecordPhase get phase => engine.phase;
   bool get active => phase == RecordPhase.recording || phase == RecordPhase.paused;
+
+  /// Follows a route from now on, also in the middle of a recording. Null stops following.
+  void follow(PlannedRoute? route) {
+    following = route == null || route.lines.isEmpty ? null : RouteFollower(route);
+    if (active) _keepRoute();
+    _changes.add(null);
+  }
+
+  /// Stored on the phone, so the route survives a crash and needs no signal.
+  void _keepRoute() {
+    final user = _userId!, value = following == null ? null : {'recording': id, 'route': following!.route.toJson()};
+    unawaited(_write(() => store.put('$user/following', value)));
+  }
 
   bool get autoPause => _autoPause;
   set autoPause(bool on) {
@@ -88,6 +105,7 @@ class Recorder {
     storageError = null;
     _stored = 0;
     engine.start(t);
+    _keepRoute();
     _changes.add(null);
     await _listen(recording: true);
   }
@@ -190,14 +208,32 @@ class Recorder {
     id = r.id;
     _userId = userId;
     photos = await store.photosOf(r.id);
+    await _restoreRoute(points);
     await _saveClock();
     _changes.add(null);
     return true;
   }
 
+  Future<void> _restoreRoute(List<TrackPoint> points) async {
+    following = null;
+    try {
+      final saved = await store.get('$_userId/following');
+      if (saved is! Map || saved['recording'] != id) return;
+      final f = RouteFollower(PlannedRoute.fromJson(Map.from(saved['route'])));
+      for (final p in points) {
+        f.onFix((lat: p.lat, lng: p.lng), p.accuracy, p.timeMs);
+      }
+      following = f;
+    } catch (_) {
+      // The recording matters more than the route it followed.
+    }
+  }
+
   /// Stops GPS when the record screen closes, unless an activity is under way.
   Future<void> release() async {
-    if (!active) await _stopListening();
+    if (active) return;
+    following = null;
+    await _stopListening();
   }
 
   Future<void> dispose() async {
@@ -209,6 +245,7 @@ class Recorder {
     engine = _fresh(engine.sport);
     id = null;
     photos = const [];
+    following = null;
     _changes.add(null);
   }
 
@@ -257,7 +294,10 @@ class Recorder {
     lastFix = fix;
     locationError = null;
     final wasPaused = engine.autoPaused;
-    engine.onFix(fix, now());
+    final outcome = engine.onFix(fix, now());
+    if (outcome == FixOutcome.accepted || outcome == FixOutcome.stationary) {
+      following?.onFix((lat: fix.lat, lng: fix.lng), fix.accuracy, fix.timeMs);
+    }
     if (engine.autoPaused != wasPaused) unawaited(_saveClock());
     // Waking from an automatic pause adds two points at once.
     while (id != null && _stored < engine.points.length) {

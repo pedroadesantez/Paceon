@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paceon/core/format.dart';
 import 'package:paceon/core/sport.dart';
+import 'package:paceon/features/record/engine/geo.dart';
+import 'package:paceon/features/record/engine/route_follower.dart';
 import 'package:paceon/features/record/engine/track.dart';
 import 'package:paceon/features/record/engine/track_engine.dart';
 import 'package:paceon/features/record/recorder.dart';
@@ -141,6 +143,53 @@ void main() {
     // Joining halfway: the time of that kilometre is unknown, so it is not made up.
     final late = VoiceCues();
     expect(late.next(ride, t0 + 210000, const Units()), isNull);
+  });
+
+  test('a followed route survives a crash, speaks, and ends with the recording', () async {
+    PlannedRoute line(String name) => PlannedRoute(
+      id: name,
+      name: name,
+      polylines: [
+        encodePolyline([(lat: 0, lng: 0), (lat: 0, lng: .02)]),
+      ],
+    );
+    final a = make(), said = <String>[];
+    final coach = VoiceCoach(a, say: said.add, units: () => const Units());
+    addTearDown(coach.dispose);
+    await a.prepare(Sport.run);
+    a.follow(line('River'));
+    await a.start(userId: 'u', title: 'Run', visibility: 'public');
+    for (var i = 0; i < 24; i++) {
+      move(5);
+      await pumpEventQueue(times: 1);
+    }
+    await pumpEventQueue();
+    expect(said, ['You are on the route']);
+    final left = a.following!.left;
+    expect(left, closeTo(2224 - 360, 3));
+
+    final b = make();
+    expect(await b.recover('u'), isTrue);
+    expect((b.following!.route.name, b.following!.status), ('River', RouteStatus.on));
+    expect(b.following!.left, closeTo(left, 1), reason: 'the progress is worked out again');
+
+    a.follow(line('Hill'));
+    await pumpEventQueue();
+    final c = make();
+    await c.recover('u');
+    expect(c.following!.route.name, 'Hill', reason: 'it can change during a recording');
+    await a.save(title: 't', description: '', visibility: 'public', sport: Sport.run);
+    expect(a.following, isNull);
+
+    await begin(a);
+    await pumpEventQueue();
+    final d = make();
+    await d.recover('u');
+    expect(d.following, isNull, reason: 'the next recording does not inherit it');
+    await a.discard();
+    a.follow(line('River'));
+    await a.release();
+    expect(a.following, isNull, reason: 'closing the record screen forgets it');
   });
 
   test('discard removes the recording and its points', () async {

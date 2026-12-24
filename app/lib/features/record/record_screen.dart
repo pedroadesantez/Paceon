@@ -21,6 +21,7 @@ import 'engine/track_engine.dart';
 import 'location_source.dart';
 import 'record_options.dart';
 import 'recorder.dart';
+import 'route_note.dart';
 
 /// What to tell someone whose route is not being recorded right now. Null when all is well.
 String? gpsWarning(Signal signal, {required bool hasRoute}) => switch (signal) {
@@ -76,7 +77,7 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
       unawaited(DeviceLocation.lastSeen().then((p) => mounted ? setState(() => _lastSeen = p) : null));
     }
     if (a == LocationAccess.granted && !_r.active) {
-      if (request) _sport = await _lastSport();
+      if (request && _r.following == null) _sport = await _lastSport();
       await _r.prepare(_sport);
     }
   }
@@ -167,7 +168,7 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
     }
     final fix = _r.lastFix;
     final me = fix == null ? null : (lat: fix.lat, lng: fix.lng);
-    final near = me ?? _lastSeen;
+    final near = me ?? _lastSeen, route = _r.following;
     final warning = _r.phase == RecordPhase.recording
         ? gpsWarning(_r.engine.signal(_r.now()), hasRoute: _r.engine.points.isNotEmpty)
         : null;
@@ -181,7 +182,7 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
           Expanded(
             child: Stack(
               children: [
-                if (near == null)
+                if (near == null && route == null)
                   Container(
                     color: c.raised,
                     alignment: Alignment.center,
@@ -191,8 +192,14 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
                   RouteMap(
                     lines: _lines,
                     // No dot until the phone knows where it is now.
-                    markers: [if (me != null) (me, 'me')],
-                    follow: near,
+                    markers: [
+                      if (route != null && !active) (route.start, 'start'),
+                      if (route != null) (route.end, 'end'),
+                      if (me != null) (me, 'me'),
+                    ],
+                    planned: route?.route.lines ?? const [],
+                    // The whole route is shown until the start.
+                    follow: route != null && !active ? null : near,
                     photos: [for (final p in pinned) p.place!],
                     onPhoto: (i) => _openPhoto(pinned[i]),
                   ),
@@ -228,6 +235,20 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
                               onPressed: () => unawaited(showRecordOptions(context)),
                               icon: const Icon(Icons.tune_rounded),
                             ),
+                            if (!active && route == null) ...[
+                              const SizedBox(height: 8),
+                              IconButton.filled(
+                                tooltip: 'Follow a route',
+                                style: IconButton.styleFrom(
+                                  backgroundColor: c.surface,
+                                  foregroundColor: c.ink,
+                                  minimumSize: const Size.square(48),
+                                ),
+                                // Choosing one there opens a new record screen.
+                                onPressed: () => context.pushReplacement('/routes'),
+                                icon: const Icon(Icons.route_rounded),
+                              ),
+                            ],
                           ],
                         ),
                       ],
@@ -257,6 +278,12 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
                       _Warning(warning)
                     else if (_r.engine.autoPaused)
                       const AutoPausedNote(),
+                    if (route != null)
+                      RouteNote(
+                        follower: route,
+                        text: routeText(route, ref.watch(unitsProvider), recording: active, here: me),
+                        onStop: () => _r.follow(null),
+                      ),
                     active ? LiveStats(engine: _r.engine, now: _r.now(), units: ref.watch(unitsProvider)) : _picker(),
                     const SizedBox(height: 16),
                     _controls(),

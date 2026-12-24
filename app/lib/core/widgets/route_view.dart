@@ -182,6 +182,7 @@ class RouteMap extends ConsumerStatefulWidget {
     super.key,
     required this.lines,
     this.markers = const [],
+    this.planned = const [],
     this.photos = const [],
     this.onPhoto,
     this.follow,
@@ -191,6 +192,9 @@ class RouteMap extends ConsumerStatefulWidget {
   });
   final List<List<LatLngPoint>> lines;
   final List<(LatLngPoint, String)> markers;
+
+  /// A route to follow, drawn under [lines].
+  final List<List<LatLngPoint>> planned;
 
   /// Places marked with a camera. Tapping one calls [onPhoto] with its position in the list.
   final List<LatLngPoint> photos;
@@ -209,6 +213,7 @@ class RouteMap extends ConsumerStatefulWidget {
 class _RouteMapState extends ConsumerState<RouteMap> {
   MapLibreMapController? _map;
   bool _ready = false, _following = true, _moving = false, _fitted = false;
+  bool _plannedDrawn = false, _zoomIn = false;
 
   /// Counts style loads, so work for a map type that was switched away from stops.
   int _load = 0;
@@ -216,6 +221,8 @@ class _RouteMapState extends ConsumerState<RouteMap> {
   @override
   void didUpdateWidget(RouteMap old) {
     super.didUpdateWidget(old);
+    if (!identical(old.planned, widget.planned)) _plannedDrawn = false;
+    if (old.follow == null && widget.follow != null) _zoomIn = true;
     unawaited(_sync());
   }
 
@@ -226,13 +233,20 @@ class _RouteMapState extends ConsumerState<RouteMap> {
       await map.setGeoJsonSource('route', linesGeoJson(widget.lines));
       await map.setGeoJsonSource('marks', pointsGeoJson(widget.markers));
       await map.setGeoJsonSource('photos', photosGeoJson(widget.photos));
+      if (!_plannedDrawn) {
+        _plannedDrawn = true;
+        await map.setGeoJsonSource('planned', linesGeoJson(widget.planned));
+      }
       final f = widget.follow;
       if (f != null && _following && !_moving) {
         _moving = true;
         await map.animateCamera(
-          CameraUpdate.newLatLng(LatLng(f.lat, f.lng)),
+          _zoomIn
+              ? CameraUpdate.newLatLngZoom(LatLng(f.lat, f.lng), 16.5)
+              : CameraUpdate.newLatLng(LatLng(f.lat, f.lng)),
           duration: const Duration(milliseconds: 600),
         );
+        _zoomIn = false;
         _moving = false;
       }
     } catch (e) {
@@ -288,6 +302,17 @@ class _RouteMapState extends ConsumerState<RouteMap> {
     await map.addGeoJsonSource('marks', pointsGeoJson(widget.markers));
     await map.addGeoJsonSource('photos', photosGeoJson(widget.photos));
     await map.addImage('photo-pin', pin, false, ratio);
+    await map.addGeoJsonSource('planned', linesGeoJson(widget.planned));
+    await map.addLineLayer(
+      'planned',
+      'planned-casing',
+      const LineLayerProperties(lineColor: '#ffffff', lineWidth: 10, lineCap: 'round', lineJoin: 'round'),
+    );
+    await map.addLineLayer(
+      'planned',
+      'planned-line',
+      LineLayerProperties(lineColor: hexColor(plannedRouteColor), lineWidth: 7, lineCap: 'round', lineJoin: 'round'),
+    );
     await map.addLineLayer(
       'route',
       'route-casing',
@@ -331,7 +356,7 @@ class _RouteMapState extends ConsumerState<RouteMap> {
   }
 
   Future<void> _fit() async {
-    final all = widget.lines.expand((l) => l).toList();
+    final all = [...widget.planned, ...widget.lines].expand((l) => l).toList();
     if (widget.follow != null || all.length < 2) return;
     final lats = all.map((p) => p.lat), lngs = all.map((p) => p.lng);
     await _map!.animateCamera(
@@ -358,7 +383,7 @@ class _RouteMapState extends ConsumerState<RouteMap> {
       }
     });
     final type = ref.watch(mapTypeProvider).value;
-    final start = widget.follow ?? widget.initial ?? widget.lines.expand((l) => l).firstOrNull;
+    final start = widget.follow ?? widget.initial ?? [...widget.lines, ...widget.planned].expand((l) => l).firstOrNull;
     return Stack(
       children: [
         if (type != null)
@@ -398,7 +423,13 @@ class _RouteMapState extends ConsumerState<RouteMap> {
             child: IgnorePointer(
               child: ColoredBox(
                 color: context.colors.raised,
-                child: CustomPaint(painter: _RoutePainter(widget.lines, context.colors.voltInk, context.colors.line)),
+                child: CustomPaint(
+                  painter: _RoutePainter(
+                    widget.lines.isEmpty ? widget.planned : widget.lines,
+                    context.colors.voltInk,
+                    context.colors.line,
+                  ),
+                ),
               ),
             ),
           ),
