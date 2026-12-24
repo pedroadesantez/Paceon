@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import '../../core/sport.dart';
 import '../sync/local_store.dart';
+import 'engine/geo.dart';
 import 'engine/track.dart';
 import 'engine/track_engine.dart';
 
@@ -25,6 +27,13 @@ class Recorder {
   TrackEngine engine = TrackEngine(Sport.run);
   String? id;
   Fix? lastFix;
+  String? _userId;
+
+  /// The server accepts this many for one activity.
+  static const maxPhotos = 8;
+
+  /// Photos of the current recording. Each is stored at once, so a crash does not lose it.
+  List<PendingPhoto> photos = const [];
 
   /// Problems from the location stream or from storage. Null when all is well.
   Object? locationError, storageError;
@@ -59,6 +68,8 @@ class Recorder {
       startedMs: t,
     );
     id = newRecording;
+    _userId = userId;
+    photos = const [];
     storageError = null;
     engine.start(t);
     _changes.add(null);
@@ -76,6 +87,36 @@ class Recorder {
     _changes.add(null);
     await _saveClock();
     if (_sub == null) await _listen(recording: true);
+  }
+
+  /// Where the athlete is now, or null when the last reading is too old or too coarse for a pin.
+  LatLngPoint? get place {
+    final f = lastFix;
+    return f == null || f.accuracy > 50 || now() - f.timeMs > 60000 ? null : (lat: f.lat, lng: f.lng);
+  }
+
+  /// Adds a photo saved at [file]. The file belongs to the recorder from here on.
+  Future<void> addPhoto(String file, {LatLngPoint? at}) async {
+    if (photos.length >= maxPhotos) throw StateError('Too many photos');
+    final PendingPhoto photo = (id: newId(), activityId: id!, file: file, place: at);
+    await store.queuePhoto(_userId!, photo);
+    photos = [...photos, photo];
+    _changes.add(null);
+  }
+
+  Future<void> removePhoto(PendingPhoto photo) async {
+    await store.clearPhoto(photo.id);
+    photos = [
+      for (final p in photos)
+        if (p.id != photo.id) p,
+    ];
+    _deleteFile(photo);
+    _changes.add(null);
+  }
+
+  void _deleteFile(PendingPhoto p) {
+    final f = File(p.file);
+    if (f.existsSync()) f.deleteSync();
   }
 
   /// Stops the clock. The recording is kept until it is saved or discarded.
@@ -109,6 +150,7 @@ class Recorder {
     await _stopListening();
     await _writes;
     if (gone != null) await store.deleteRecording(gone);
+    photos.forEach(_deleteFile);
     _reset();
   }
 
@@ -129,6 +171,8 @@ class Recorder {
       mocked: r.mocked,
     );
     id = r.id;
+    _userId = userId;
+    photos = await store.photosOf(r.id);
     await _saveClock();
     _changes.add(null);
     return true;
@@ -147,6 +191,7 @@ class Recorder {
   void _reset() {
     engine = TrackEngine(engine.sport);
     id = null;
+    photos = const [];
     _changes.add(null);
   }
 

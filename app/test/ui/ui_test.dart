@@ -1,7 +1,11 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:paceon/core/format.dart';
+import 'package:paceon/core/map_type.dart';
 import 'package:paceon/core/providers.dart';
 import 'package:paceon/core/router.dart';
 import 'package:paceon/core/shell.dart';
@@ -14,6 +18,15 @@ import 'package:paceon/features/auth/auth_service.dart';
 import 'package:paceon/features/record/engine/track.dart';
 import 'package:paceon/features/record/engine/track_engine.dart';
 import 'package:paceon/features/record/record_screen.dart';
+import 'package:paceon/features/sync/local_store.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class FakeMapType extends MapTypeNotifier {
+  @override
+  Future<MapType> build() async => MapType.street;
+  @override
+  Future<void> choose(MapType type) async => state = AsyncData(type);
+}
 
 class FakeAuth implements AuthService {
   final calls = <String>[];
@@ -61,6 +74,64 @@ void main() {
     expect(formatLongDuration(3 * 3600 + 300), '3h 05m');
     final now = DateTime(2026, 3, 1, 0, 30);
     expect(formatWhen(DateTime(2026, 2, 28, 23, 50), now: now), startsWith('Yesterday'));
+  });
+
+  test('every map type has a complete style', () {
+    for (final t in MapType.values) {
+      final style = jsonDecode(File(t.style(dark: false)).readAsStringSync()) as Map<String, dynamic>;
+      final sources = style['sources'] as Map, layers = (style['layers'] as List).cast<Map>();
+      final ids = {for (final l in layers) l['id']};
+      expect(ids.length, layers.length, reason: '${t.name}: layer ids are unique');
+      expect(ids, containsAll(['road_minor', 'road_motorway', 'label_town']), reason: t.name);
+      for (final l in layers) {
+        if (l['type'] != 'background') expect(sources, contains(l['source']), reason: '${t.name}: ${l['id']}');
+      }
+      expect(t.credit, contains('OpenStreetMap'));
+    }
+  });
+
+  test('the map type is remembered on the phone', () async {
+    sqfliteFfiInit();
+    final store = await LocalStore.open(databaseFactoryFfiNoIsolate, inMemoryDatabasePath);
+    addTearDown(store.db.close);
+    ProviderContainer open() {
+      final c = ProviderContainer(overrides: [storeProvider.overrideWithValue(store)]);
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    final first = open();
+    expect(await first.read(mapTypeProvider.future), MapType.street);
+    await first.read(mapTypeProvider.notifier).choose(MapType.satellite);
+    expect(await open().read(mapTypeProvider.future), MapType.satellite);
+    await store.put('map_type', 'gone');
+    expect(await open().read(mapTypeProvider.future), MapType.street, reason: 'unknown values are ignored');
+  });
+
+  testWidgets('choosing a map type applies it and closes the sheet', (t) async {
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [mapTypeProvider.overrideWith(FakeMapType.new)],
+        child: MaterialApp(
+          theme: buildTheme(Brightness.light),
+          home: Scaffold(
+            body: Consumer(
+              builder: (context, ref, _) => TextButton(
+                onPressed: () => showMapTypes(context),
+                child: Text('now ${ref.watch(mapTypeProvider).value?.name}'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pump();
+    await t.tap(find.text('now street'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Satellite'));
+    await t.pumpAndSettle();
+    expect(find.text('now satellite'), findsOneWidget);
+    expect(find.byType(MapTypeSheet), findsNothing);
   });
 
   test('chart steps are round', () {

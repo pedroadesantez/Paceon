@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/errors.dart';
 import '../../core/providers.dart';
 import '../../core/sport.dart';
+import '../record/engine/geo.dart';
 import '../sync/local_store.dart';
 import 'activity.dart';
 
@@ -131,6 +132,12 @@ class ActivityRepository {
     return {for (final u in urls.whereType<SignedUrlSuccess>()) u.path: u.signedUrl};
   }
 
+  /// Where photos were taken, by path. The server leaves out places the viewer may not know.
+  Future<Map<String, LatLngPoint>> photoPlaces(String activityId) async => {
+    for (final r in await db.rpc('photo_places', params: {'p_activity': activityId}) as List)
+      r['path'] as String: (lat: (r['lat'] as num).toDouble(), lng: (r['lng'] as num).toDouble()),
+  };
+
   Future<void> deletePhoto(String path) async {
     await db.storage.from('activity-photos').remove([path]);
     await db.from('activity_photos').delete().eq('path', path);
@@ -147,6 +154,10 @@ final activityRepository = Provider<ActivityRepository>(
 final activityProvider = FutureProvider.autoDispose.family<Activity?, String>((ref, id) {
   ref.watch(activityRevision);
   return ref.watch(activityRepository).byId(id);
+});
+final photoPlacesProvider = FutureProvider.autoDispose.family<Map<String, LatLngPoint>, String>((ref, id) {
+  ref.watch(activityRevision);
+  return ref.watch(activityRepository).photoPlaces(id);
 });
 final exactRouteProvider = FutureProvider.autoDispose.family<List<String>, String>(
   (ref, id) => ref.watch(activityRepository).exactRoute(id),

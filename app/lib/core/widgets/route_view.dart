@@ -1,13 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../../features/record/engine/geo.dart';
-import '../config.dart';
+import '../map_type.dart';
 import '../theme.dart';
 
 /// The shape of a route, drawn without map tiles. Cheap enough for a scrolling feed and
@@ -116,12 +118,64 @@ Map<String, dynamic> pointsGeoJson(List<(LatLngPoint, String)> points) => {
   ],
 };
 
+/// Photo places. Each feature's id is its position in the list.
+Map<String, dynamic> photosGeoJson(List<LatLngPoint> photos) => {
+  'type': 'FeatureCollection',
+  'features': [
+    for (final (i, p) in photos.indexed)
+      {
+        'type': 'Feature',
+        'id': i,
+        'properties': <String, dynamic>{},
+        'geometry': {
+          'type': 'Point',
+          'coordinates': [p.lng, p.lat],
+        },
+      },
+  ],
+};
+
+/// A round camera badge with a point at the bottom, as a PNG for the map.
+Future<Uint8List> _photoPin(Color fill, Color icon, double ratio) async {
+  const width = 40.0, height = 48.0, centre = Offset(20, 20);
+  final recorder = ui.PictureRecorder(), canvas = Canvas(recorder)..scale(ratio);
+  final shape = Path.combine(
+    PathOperation.union,
+    Path()..addOval(Rect.fromCircle(center: centre, radius: 18)),
+    Path()..addPolygon(const [Offset(11, 34), Offset(29, 34), Offset(20, 46)], true),
+  );
+  canvas
+    ..drawPath(shape, Paint()..color = fill)
+    ..drawPath(
+      shape,
+      Paint()
+        ..color = icon
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  const camera = Icons.photo_camera_rounded;
+  final glyph = TextPainter(
+    text: TextSpan(
+      text: String.fromCharCode(camera.codePoint),
+      style: TextStyle(fontFamily: camera.fontFamily, package: camera.fontPackage, fontSize: 22, color: icon),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  glyph.paint(canvas, centre - glyph.size.center(Offset.zero));
+  final image = await recorder.endRecording().toImage((width * ratio).ceil(), (height * ratio).ceil());
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  return bytes!.buffer.asUint8List();
+}
+
 /// A MapLibre map showing route lines and markers. Marker kinds: start, end, me, tap.
-class RouteMap extends StatefulWidget {
+class RouteMap extends ConsumerStatefulWidget {
   const RouteMap({
     super.key,
     required this.lines,
     this.markers = const [],
+    this.photos = const [],
+    this.onPhoto,
     this.follow,
     this.onTap,
     this.initial,
@@ -130,6 +184,10 @@ class RouteMap extends StatefulWidget {
   final List<List<LatLngPoint>> lines;
   final List<(LatLngPoint, String)> markers;
 
+  /// Places marked with a camera. Tapping one calls [onPhoto] with its position in the list.
+  final List<LatLngPoint> photos;
+  final ValueChanged<int>? onPhoto;
+
   /// Keeps this position centred until the person moves the map.
   final LatLngPoint? follow;
   final ValueChanged<LatLngPoint>? onTap;
@@ -137,12 +195,15 @@ class RouteMap extends StatefulWidget {
   final bool inScrollView;
 
   @override
-  State<RouteMap> createState() => _RouteMapState();
+  ConsumerState<RouteMap> createState() => _RouteMapState();
 }
 
-class _RouteMapState extends State<RouteMap> {
+class _RouteMapState extends ConsumerState<RouteMap> {
   MapLibreMapController? _map;
-  bool _ready = false, _following = true, _moving = false;
+  bool _ready = false, _following = true, _moving = false, _fitted = false;
+
+  /// Counts style loads, so work for a map type that was switched away from stops.
+  int _load = 0;
 
   @override
   void didUpdateWidget(RouteMap old) {
@@ -156,6 +217,7 @@ class _RouteMapState extends State<RouteMap> {
     try {
       await map.setGeoJsonSource('route', linesGeoJson(widget.lines));
       await map.setGeoJsonSource('marks', pointsGeoJson(widget.markers));
+      await map.setGeoJsonSource('photos', photosGeoJson(widget.photos));
       final f = widget.follow;
       if (f != null && _following && !_moving) {
         _moving = true;
@@ -172,15 +234,52 @@ class _RouteMapState extends State<RouteMap> {
     }
   }
 
+  Future<void> _zoom(CameraUpdate change) async {
+    final map = _map;
+    if (map == null || !_ready) return;
+    // Stops a new position from interrupting the zoom halfway.
+    _moving = true;
+    try {
+      await map.animateCamera(change, duration: const Duration(milliseconds: 250));
+    } catch (e) {
+      debugPrint('Zoom skipped: $e');
+    } finally {
+      _moving = false;
+    }
+  }
+
   Future<void> _styleLoaded() async {
+    final load = ++_load;
+    try {
+      await _addRoute();
+    } catch (e) {
+      // Happens when the map type changes again before this one is drawn.
+      debugPrint('Route not drawn: $e');
+      return;
+    }
+    if (!mounted || load != _load) return;
+    setState(() => _ready = true);
+    // Changing the map type keeps the view where it is.
+    if (!_fitted) {
+      _fitted = true;
+      await _fit();
+    }
+    await _sync();
+  }
+
+  Future<void> _addRoute() async {
     final map = _map!,
         c = context.colors,
         line = _hex(c.voltInk),
         ground = _hex(c.ground),
         ink = _hex(c.ink),
-        danger = _hex(c.danger);
+        danger = _hex(c.danger),
+        ratio = MediaQuery.devicePixelRatioOf(context);
+    final pin = await _photoPin(c.ink, c.ground, ratio);
     await map.addGeoJsonSource('route', linesGeoJson(widget.lines));
     await map.addGeoJsonSource('marks', pointsGeoJson(widget.markers));
+    await map.addGeoJsonSource('photos', photosGeoJson(widget.photos));
+    await map.addImage('photo-pin', pin, false, ratio);
     await map.addLineLayer(
       'route',
       'route-casing',
@@ -211,10 +310,16 @@ class _RouteMapState extends State<RouteMap> {
         circleStrokeWidth: 3,
       ),
     );
-    if (!mounted) return;
-    setState(() => _ready = true);
-    await _fit();
-    await _sync();
+    await map.addSymbolLayer(
+      'photos',
+      'photo-pins',
+      const SymbolLayerProperties(
+        iconImage: 'photo-pin',
+        iconAnchor: 'bottom',
+        iconAllowOverlap: true,
+        iconIgnorePlacement: true,
+      ),
+    );
   }
 
   Future<void> _fit() async {
@@ -237,34 +342,48 @@ class _RouteMapState extends State<RouteMap> {
 
   @override
   Widget build(BuildContext context) {
+    // The new style arrives without the route, which is then drawn again.
+    ref.listen(mapTypeProvider, (old, now) {
+      if (old?.value != null && old!.value != now.value) {
+        _load++;
+        setState(() => _ready = false);
+      }
+    });
+    final type = ref.watch(mapTypeProvider).value;
     final start = widget.follow ?? widget.initial ?? widget.lines.expand((l) => l).firstOrNull;
     return Stack(
       children: [
-        Listener(
-          onPointerMove: (_) {
-            if (widget.follow != null && _following) setState(() => _following = false);
-          },
-          child: MapLibreMap(
-            key: ValueKey(context.isDark),
-            styleString: context.isDark ? Config.mapStyleDark : Config.mapStyleLight,
-            initialCameraPosition: CameraPosition(
-              target: LatLng(start?.lat ?? 0, start?.lng ?? 20),
-              zoom: start == null ? 1 : 15,
-            ),
-            onMapCreated: (c) {
-              _map = c;
-              if (_ready) setState(() => _ready = false);
+        if (type != null)
+          Listener(
+            onPointerMove: (_) {
+              if (widget.follow != null && _following) setState(() => _following = false);
             },
-            onStyleLoadedCallback: () => unawaited(_styleLoaded()),
-            onMapClick: widget.onTap == null ? null : (_, p) => widget.onTap!((lat: p.latitude, lng: p.longitude)),
-            tiltGesturesEnabled: false,
-            compassEnabled: false,
-            // Lets the map pan inside a scrolling page.
-            gestureRecognizers: widget.inScrollView
-                ? {Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new)}
-                : const {},
+            child: MapLibreMap(
+              key: ValueKey(context.isDark),
+              styleString: type.style(dark: context.isDark),
+              initialCameraPosition: CameraPosition(
+                target: LatLng(start?.lat ?? 0, start?.lng ?? 20),
+                zoom: start == null ? 1 : (widget.follow == null ? 15 : 16.5),
+              ),
+              onMapCreated: (c) {
+                _map = c;
+                c.onFeatureTapped.add((_, _, id, layer, _) {
+                  final i = layer == 'photo-pins' ? double.tryParse(id)?.toInt() : null;
+                  if (i != null && i < widget.photos.length) widget.onPhoto?.call(i);
+                });
+                _fitted = false;
+                if (_ready) setState(() => _ready = false);
+              },
+              onStyleLoadedCallback: () => unawaited(_styleLoaded()),
+              onMapClick: widget.onTap == null ? null : (_, p) => widget.onTap!((lat: p.latitude, lng: p.longitude)),
+              tiltGesturesEnabled: false,
+              compassEnabled: false,
+              // Lets the map pan inside a scrolling page.
+              gestureRecognizers: widget.inScrollView
+                  ? {Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new)}
+                  : const {},
+            ),
           ),
-        ),
         // Until the map has loaded, or with no signal, show the shape of the route.
         if (!_ready)
           Positioned.fill(
@@ -275,20 +394,58 @@ class _RouteMapState extends State<RouteMap> {
               ),
             ),
           ),
-        // Required by OpenStreetMap and OpenFreeMap. Always visible.
+        // Required by the map providers. Always visible, and clear of the button on the right.
         Positioned(
           left: 6,
+          right: 72,
           bottom: 6,
           child: IgnorePointer(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: context.colors.surface.withValues(alpha: .85),
-                borderRadius: BorderRadius.circular(4),
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: context.colors.surface.withValues(alpha: .85),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text((type ?? MapType.street).credit, style: context.text.labelSmall!.copyWith(fontSize: 10)),
               ),
-              child: Text(
-                'OpenFreeMap © OpenMapTiles, data © OpenStreetMap',
-                style: context.text.labelSmall!.copyWith(fontSize: 10),
+            ),
+          ),
+        ),
+        Positioned.fill(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Material(
+                color: context.colors.surface,
+                elevation: 2,
+                borderRadius: BorderRadius.circular(12),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Map type',
+                      color: context.colors.ink,
+                      constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+                      onPressed: () => unawaited(showMapTypes(context)),
+                      icon: const Icon(Icons.layers_outlined),
+                    ),
+                    for (final (label, icon, change) in [
+                      ('Zoom in', Icons.add_rounded, CameraUpdate.zoomIn()),
+                      ('Zoom out', Icons.remove_rounded, CameraUpdate.zoomOut()),
+                    ])
+                      IconButton(
+                        tooltip: label,
+                        color: context.colors.ink,
+                        constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+                        onPressed: _ready ? () => unawaited(_zoom(change)) : null,
+                        icon: Icon(icon),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

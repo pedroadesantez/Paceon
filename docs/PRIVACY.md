@@ -7,6 +7,7 @@ This describes how Paceon behaves. It is not legal advice.
 | Email | You |
 | Exact GPS points and full route | You |
 | Route with hidden start and end, statistics, photos | Whoever the activity's visibility allows |
+| Where a photo was taken during an activity | You. Others who can see the activity get the pin only beside the visible route, never inside the hidden start and end |
 | Name, username, photo | Any signed-in person you have not blocked |
 | Messages | The two people in the conversation. They are not end-to-end encrypted |
 | Settings, goals, blocked list, reports | You (reports: also whoever runs the database) |

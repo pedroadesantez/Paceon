@@ -210,7 +210,7 @@ void main() {
 
   test('photos wait for their activity', () async {
     await record('a');
-    await store.queuePhoto('u1', (id: 'p', activityId: 'a', file: 'x.jpg'));
+    await store.queuePhoto('u1', (id: 'p', activityId: 'a', file: 'x.jpg', place: null));
     server.online = false;
     await sync.run('u1');
     expect(server.log, ['upload']);

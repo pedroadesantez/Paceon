@@ -5,14 +5,14 @@
 abstract final class Config {
   static const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
   static const supabaseKey = String.fromEnvironment('SUPABASE_KEY');
-  static const mapStyleLight = String.fromEnvironment(
-    'MAP_STYLE_LIGHT',
-    defaultValue: 'https://tiles.openfreemap.org/styles/positron',
+  // The detailed street map is used in both themes: the dark styles hide roads and buildings.
+  static const mapStyleLight = String.fromEnvironment('MAP_STYLE_LIGHT', defaultValue: 'assets/map/street.json');
+  static const mapStyleDark = String.fromEnvironment('MAP_STYLE_DARK', defaultValue: 'assets/map/street.json');
+  static const mapStyleSatellite = String.fromEnvironment(
+    'MAP_STYLE_SATELLITE',
+    defaultValue: 'assets/map/satellite.json',
   );
-  static const mapStyleDark = String.fromEnvironment(
-    'MAP_STYLE_DARK',
-    defaultValue: 'https://tiles.openfreemap.org/styles/dark',
-  );
+  static const mapStyleTerrain = String.fromEnvironment('MAP_STYLE_TERRAIN', defaultValue: 'assets/map/terrain.json');
 
   static bool get isComplete => supabaseUrl.startsWith('http') && supabaseKey.isNotEmpty;
 }

@@ -133,7 +133,11 @@ class SettingsScreen extends ConsumerWidget {
             ListTile(
               leading: const Icon(Icons.map_outlined),
               title: const Text('Map data'),
-              subtitle: const Text('© OpenStreetMap contributors, served by OpenFreeMap with the OpenMapTiles schema'),
+              subtitle: const Text(
+                '© OpenStreetMap contributors, served by OpenFreeMap with the OpenMapTiles schema. '
+                'Satellite: Esri, Vantor, Earthstar Geographics, and the GIS User Community. '
+                'Hills: Mapzen Terrain Tiles, hosted by AWS.',
+              ),
             ),
             ListTile(
               leading: const Icon(Icons.description_outlined),

@@ -11,6 +11,7 @@ import 'package:paceon/core/sport.dart';
 import 'package:paceon/features/activities/activity_repository.dart';
 import 'package:paceon/features/auth/auth_service.dart';
 import 'package:paceon/features/challenges/challenge_screens.dart';
+import 'package:paceon/features/record/engine/geo.dart';
 import 'package:paceon/features/record/engine/track.dart';
 import 'package:paceon/features/routes/route_repository.dart';
 import 'package:paceon/features/social/notifications_screen.dart';
@@ -64,7 +65,13 @@ class Phone {
   }
 
   /// Records on the phone and uploads the way the app does.
-  Future<String> record({double km = 3, int daysAgo = 0, String visibility = 'public', String? photo}) async {
+  Future<String> record({
+    double km = 3,
+    int daysAgo = 0,
+    String visibility = 'public',
+    String? photo,
+    LatLngPoint? photoAt,
+  }) async {
     final id = const Uuid().v4(),
         start = DateTime.now().millisecondsSinceEpoch - daysAgo * 86400000 - 7200000,
         seconds = (km * 1000 / 3).round();
@@ -93,7 +100,9 @@ class Phone {
         false,
       );
     }
-    if (photo != null) await store.queuePhoto(this.id, (id: const Uuid().v4(), activityId: id, file: photo));
+    if (photo != null) {
+      await store.queuePhoto(this.id, (id: const Uuid().v4(), activityId: id, file: photo, place: photoAt));
+    }
     await store.finishRecording(
       id,
       endedMs: start + seconds * 1000,
@@ -270,7 +279,13 @@ void main() {
     test('photos follow the activity', () async {
       final f = File('${Directory.systemTemp.createTempSync('paceon').path}/p.jpg')
         ..writeAsBytesSync([0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]);
-      final id = await ann.record(km: 1, daysAgo: 8, visibility: 'private', photo: f.path);
+      final id = await ann.record(
+        km: 1,
+        daysAgo: 8,
+        visibility: 'private',
+        photo: f.path,
+        photoAt: (lat: -1.29, lng: 36.824),
+      );
       final a = (await ann.activities.byId(id))!;
       expect(a.photos, hasLength(1));
       expect(f.existsSync(), isFalse, reason: 'the local copy is removed after upload');
@@ -278,6 +293,8 @@ void main() {
       final bytes = await (await (await HttpClient().getUrl(Uri.parse(url))).close()).expand((b) => b).toList();
       expect(bytes, [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9]);
       expect(await bob.activities.photoUrls(a.photos), isEmpty);
+      expect(await ann.activities.photoPlaces(id), {a.photos.single: (lat: -1.29, lng: 36.824)});
+      expect(await bob.activities.photoPlaces(id), isEmpty);
       await ann.activities.deletePhoto(a.photos.single);
       expect((await ann.activities.byId(id))!.photos, isEmpty);
     });

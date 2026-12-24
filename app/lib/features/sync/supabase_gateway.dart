@@ -70,6 +70,10 @@ class SupabaseGateway implements SyncGateway {
     } on PostgrestException catch (e) {
       if (e.code != '23505') rethrow;
     }
+    final place = p.place;
+    if (place != null) {
+      await db.rpc('place_photo', params: {'p_path': path, 'p_lat': place.lat, 'p_lng': place.lng});
+    }
     file.deleteSync();
   });
 

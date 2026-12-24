@@ -217,13 +217,7 @@ class PhotoStrip extends ConsumerWidget {
             );
             if (url == null) return broken;
             return GestureDetector(
-              onTap: () => showDialog<void>(
-                context: context,
-                builder: (c) => GestureDetector(
-                  onTap: () => Navigator.pop(c),
-                  child: InteractiveViewer(child: Image.network(url, semanticLabel: 'Activity photo ${i + 1}')),
-                ),
-              ),
+              onTap: () => showPhoto(context, NetworkImage(url), 'Activity photo ${i + 1}'),
               onLongPress: onLongPress == null ? null : () => onLongPress!(paths[i]),
               child: Image.network(
                 url,

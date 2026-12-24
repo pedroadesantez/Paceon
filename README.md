@@ -34,4 +34,5 @@ See [docs/TESTING.md](docs/TESTING.md) for every command, and for what has not b
 | [Privacy](docs/PRIVACY.md) | what is stored, who can see it, Kenyan law, moderation |
 | [Design system](docs/DESIGN_SYSTEM.md) | colour, type, motion, charts |
 
-Map data © OpenStreetMap contributors (ODbL), tiles by OpenFreeMap. Fonts: Barlow (OFL).
+Map data © OpenStreetMap contributors (ODbL), tiles by OpenFreeMap. Satellite imagery: Esri, Vantor, Earthstar Geographics, and the GIS User
+Community. Elevation: Mapzen Terrain Tiles on AWS. Fonts: Barlow (OFL).

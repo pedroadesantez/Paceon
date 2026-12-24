@@ -18,6 +18,8 @@ request can read nothing. `max_rows` is 200, so page with `range` or `p_limit`/`
 | `list_challenges`, `challenge_rankings`, `leaderboard` | Competition | Totals are queried, never stored |
 | `progress_summary`, `progress_series`, `sport_distribution`, `personal_records`, `goal_progress` | Your analytics | Your data only |
 | `create_route`, `discover_routes`, `discover_activities` | Routes and discovery | Public, trimmed routes only |
+| `place_photo(path, lat, lng)` | Stores where your photo was taken | Your own photos only |
+| `photo_places(activity)` | Map pins: path, lat, lng | Others never get places the route hides |
 | `export_my_data()` | Everything held about you as JSON | |
 
 The exact signatures are in `supabase/migrations`.

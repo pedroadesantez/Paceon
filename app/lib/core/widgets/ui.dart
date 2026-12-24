@@ -30,6 +30,46 @@ Future<bool> attempt(BuildContext context, Future<void> Function() action, {Stri
   }
 }
 
+/// Shows one photo over the screen. Tap to close, pinch to zoom.
+void showPhoto(BuildContext context, ImageProvider image, String label, {VoidCallback? onRemove}) => unawaited(
+  showDialog<void>(
+    context: context,
+    builder: (c) => Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            onTap: () => Navigator.pop(c),
+            child: InteractiveViewer(
+              child: Image(
+                image: image,
+                semanticLabel: label,
+                errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined, size: 48)),
+              ),
+            ),
+          ),
+        ),
+        if (onRemove != null)
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: FilledButton.icon(
+                  onPressed: () {
+                    Navigator.pop(c);
+                    onRemove();
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  label: const Text('Remove photo'),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  ),
+);
+
 Future<bool> confirm(
   BuildContext context, {
   required String title,

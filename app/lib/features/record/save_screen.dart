@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../core/format.dart';
@@ -63,7 +62,7 @@ class _SaveState extends ConsumerState<SaveScreen> {
   );
   final _description = TextEditingController();
   late ActivityVisibility _visibility = ActivityVisibility.parse(ref.read(meProvider).value?.defaultVisibility);
-  final _photos = <File>[];
+  late final _photos = [for (final p in _r.photos) File(p.file)];
   final _form = GlobalKey<FormState>();
 
   @override
@@ -73,13 +72,22 @@ class _SaveState extends ConsumerState<SaveScreen> {
     super.dispose();
   }
 
+  /// Keeps the recording's photos in step with the picker, so going back or a crash loses none.
+  Future<void> _photosChanged() async {
+    setState(() {});
+    final shown = {for (final f in _photos) f.path}, stored = {for (final p in _r.photos) p.file};
+    await attempt(context, () async {
+      for (final p in _r.photos) {
+        if (!shown.contains(p.file)) await _r.removePhoto(p);
+      }
+      for (final path in shown.difference(stored)) {
+        await _r.addPhoto(path);
+      }
+    });
+  }
+
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    final store = ref.read(storeProvider), uid = ref.read(userIdProvider)!;
-    // Photos first: once the recording is finished it may upload at any moment.
-    for (final f in _photos) {
-      await store.queuePhoto(uid, (id: p.basenameWithoutExtension(f.path), activityId: _r.id!, file: f.path));
-    }
     await _r.save(
       title: _title.text.trim(),
       description: _description.text.trim(),
@@ -102,9 +110,6 @@ class _SaveState extends ConsumerState<SaveScreen> {
       action: 'Discard',
     )) {
       return;
-    }
-    for (final f in _photos) {
-      if (f.existsSync()) f.deleteSync();
     }
     await _r.discard();
     if (mounted) context.go('/home');
@@ -205,7 +210,15 @@ class _SaveState extends ConsumerState<SaveScreen> {
                 const SizedBox(height: 20),
                 VisibilityPicker(value: _visibility, onChanged: (v) => setState(() => _visibility = v)),
                 const SizedBox(height: 20),
-                PhotoPicker(files: _photos, onChanged: () => setState(() {})),
+                PhotoPicker(files: _photos, onChanged: _photosChanged),
+                if (_r.photos.any((p) => p.place != null)) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Photos you took on the way are pinned on the map for whoever can see this activity. '
+                    'Pins near the hidden start and end of your route are shown only to you.',
+                    style: context.text.bodySmall,
+                  ),
+                ],
                 const SizedBox(height: 28),
                 ActionButton('Save activity', onPressed: _save),
               ],
@@ -292,7 +305,7 @@ class PhotoPicker extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 6),
-      Text('Location and camera details are removed from every photo.', style: context.text.bodySmall),
+      Text('Location and camera details are removed from every photo file.', style: context.text.bodySmall),
     ],
   );
 }

@@ -69,6 +69,8 @@ Explain in App Review notes that background location is used only while recordin
 | Supabase | 500 MB database, 1 GB files, 5 GB egress, 50,000 monthly users. Paused after a week without use | Pro, from about $25 a month: no pausing. ([pricing](https://supabase.com/pricing)) |
 | SMTP provider | Several have small free plans | By volume |
 | OpenFreeMap tiles | Free, no key, no uptime guarantee | Self-host, or change `MAP_STYLE_*` to a paid provider |
+| Esri satellite imagery | The public address needs no key, but Esri does not clearly allow it in released apps | **Before release:** get an ArcGIS Location Platform key (about 2 million free tiles a month), put its address in `app/tool/map_styles.py` and run it |
+| Terrain Tiles on AWS (hill shading) | Free public dataset, no key, no uptime guarantee | Self-host, or change `MAP_STYLE_TERRAIN` |
 | Google Play | | One-time registration fee |
 | Apple Developer | | Yearly fee |
 

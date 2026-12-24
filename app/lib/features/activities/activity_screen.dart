@@ -147,7 +147,12 @@ class ActivityScreen extends ConsumerWidget {
     if (files.isEmpty) return;
     final store = ref.read(storeProvider), uid = ref.read(userIdProvider)!;
     for (final f in files) {
-      await store.queuePhoto(uid, (id: p.basenameWithoutExtension(f.path), activityId: a.id, file: f.path));
+      await store.queuePhoto(uid, (
+        id: p.basenameWithoutExtension(f.path),
+        activityId: a.id,
+        file: f.path,
+        place: null,
+      ));
     }
     await ref.read(syncProvider.notifier).syncNow();
   }
@@ -205,6 +210,11 @@ class _Body extends ConsumerWidget {
     // You see your exact route. Everyone else gets the version with start and end hidden.
     final exact = mine ? ref.watch(exactRouteProvider(a.id)).value : null;
     final lines = [for (final l in exact ?? a.polylines) decodePolyline(l)];
+    final places = a.photos.isEmpty ? null : ref.watch(photoPlacesProvider(a.id)).value;
+    final pinned = [
+      for (final path in a.photos)
+        if (places?[path] != null) path,
+    ];
     final splits = u.imperial ? a.splitsMi : a.splitsKm;
     Widget grid(List<Widget> stats) => LayoutBuilder(
       builder: (_, box) => Wrap(
@@ -226,6 +236,13 @@ class _Body extends ConsumerWidget {
                     lines: lines,
                     inScrollView: true,
                     markers: [(lines.first.first, 'start'), (lines.last.last, 'end')],
+                    photos: [for (final path in pinned) places![path]!],
+                    onPhoto: (i) => attempt(context, () async {
+                      final url = (await ref.read(photoUrlsProvider(a.photos.join('\n')).future))[pinned[i]];
+                      if (url != null && context.mounted) {
+                        showPhoto(context, NetworkImage(url), 'Activity photo ${a.photos.indexOf(pinned[i]) + 1}');
+                      }
+                    }),
                   ),
                 ),
               Padding(

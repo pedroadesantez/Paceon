@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paceon/core/sport.dart';
@@ -92,6 +93,73 @@ void main() {
     await r.discard();
     expect(await store.db.query('points'), isEmpty);
     expect(await store.unfinished('u'), isNull);
+  });
+
+  test('photos keep their place through a crash and wait for the save', () async {
+    final dir = Directory.systemTemp.createTempSync('paceon');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File shot(String n) => File('${dir.path}/$n.jpg')..writeAsBytesSync([1]);
+    final a = make();
+    await begin(a);
+    expect(a.place, isNull, reason: 'no reading yet');
+    move(60);
+    final here = a.place!;
+    await a.addPhoto(shot('view').path, at: here);
+    await a.addPhoto(shot('gallery').path);
+    expect(await store.pendingCount('u'), 0, reason: 'nothing waits to upload while recording');
+    expect(await store.duePhotos('u', clock), isEmpty);
+
+    final b = make();
+    expect(await b.recover('u'), isTrue);
+    expect([for (final p in b.photos) p.place], [here, null]);
+    await b.removePhoto(b.photos.last);
+    expect(File('${dir.path}/gallery.jpg').existsSync(), isFalse);
+    final id = await b.save(title: 't', description: '', visibility: 'public', sport: Sport.run);
+    expect(b.photos, isEmpty);
+    expect((await store.photosOf(id)).single.place, here);
+    expect(await store.pendingCount('u'), 2, reason: 'the activity and its photo');
+  });
+
+  test('discarding deletes the photos, and a place must be fresh and precise', () async {
+    final dir = Directory.systemTemp.createTempSync('paceon');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/a.jpg')..writeAsBytesSync([1]);
+    final r = make();
+    await begin(r);
+    move(10);
+    clock += 61000;
+    expect(r.place, isNull, reason: 'too old');
+    gps.out!.add(Fix(timeMs: clock, lat: 0, lng: 0, accuracy: 80));
+    expect(r.place, isNull, reason: 'too coarse');
+    await r.addPhoto(file.path);
+    for (var i = 1; i < Recorder.maxPhotos; i++) {
+      await r.addPhoto('${dir.path}/none$i.jpg');
+    }
+    await expectLater(r.addPhoto('${dir.path}/ninth.jpg'), throwsStateError);
+    await r.discard();
+    expect(file.existsSync(), isFalse);
+    expect(await store.db.query('photos'), isEmpty);
+  });
+
+  test('a phone with the first database version keeps its data', () async {
+    final dir = Directory.systemTemp.createTempSync('paceon'), path = '${dir.path}/old.db';
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final old = await databaseFactoryFfiNoIsolate.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 1,
+        onCreate: (db, _) => db.execute(
+          'create table photos (id text primary key, user_id text not null, activity_id text not null, '
+          'file text not null, attempts integer not null default 0, next_attempt_ms integer not null default 0)',
+        ),
+      ),
+    );
+    await old.insert('photos', {'id': 'p', 'user_id': 'u', 'activity_id': 'a', 'file': 'x.jpg'});
+    await old.close();
+    final upgraded = await LocalStore.open(databaseFactoryFfiNoIsolate, path);
+    addTearDown(upgraded.db.close);
+    await upgraded.queuePhoto('u', (id: 'q', activityId: 'a', file: 'y.jpg', place: (lat: 1.5, lng: 2)));
+    expect([for (final p in await upgraded.photosOf('a')) p.place], [null, (lat: 1.5, lng: 2.0)]);
   });
 
   test('losing the location service is reported and the clock keeps going', () async {

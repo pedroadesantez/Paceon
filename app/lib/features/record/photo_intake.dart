@@ -86,6 +86,32 @@ Uint8List? _stripPng(Uint8List b) {
   return null;
 }
 
+/// Opens the camera and saves a clean copy. Null when the athlete backs out.
+Future<File?> takePhoto(String id) async {
+  final shot = await ImagePicker().pickImage(
+    source: ImageSource.camera,
+    maxWidth: 2048,
+    maxHeight: 2048,
+    imageQuality: 85,
+  );
+  return shot == null ? null : _keep(shot, id);
+}
+
+/// Android may close the app to make room for the camera. This returns the photo taken meanwhile.
+Future<File?> lostPhoto(String id) async {
+  if (!Platform.isAndroid) return null;
+  final lost = (await ImagePicker().retrieveLostData()).files?.firstOrNull;
+  return lost == null ? null : _keep(lost, id);
+}
+
+/// Saves a copy without metadata in the app's own storage. Null if the format is not supported.
+Future<File?> _keep(XFile x, String id) async {
+  final clean = stripMetadata(await x.readAsBytes());
+  if (clean == null) return null;
+  final dir = Directory(p.join((await getApplicationDocumentsDirectory()).path, 'photos'))..createSync(recursive: true);
+  return File(p.join(dir.path, '$id.${clean[0] == 0x89 ? 'png' : 'jpg'}')).writeAsBytes(clean, flush: true);
+}
+
 /// Lets the athlete choose photos and saves clean copies the app controls.
 Future<({List<File> files, int skipped})> pickPhotos({
   int limit = 8,
@@ -97,18 +123,11 @@ Future<({List<File> files, int skipped})> pickPhotos({
   final picked = avatar || limit < 2
       ? [?await picker.pickImage(source: ImageSource.gallery, maxWidth: size, maxHeight: size, imageQuality: 85)]
       : await picker.pickMultiImage(maxWidth: size, maxHeight: size, imageQuality: 85, limit: limit);
-  final dir = Directory(p.join((await getApplicationDocumentsDirectory()).path, 'photos'))..createSync(recursive: true);
   final files = <File>[];
   var skipped = 0;
   for (final x in picked.take(limit)) {
-    final clean = stripMetadata(await x.readAsBytes());
-    if (clean == null) {
-      skipped++;
-      continue;
-    }
-    files.add(
-      await File(p.join(dir.path, '${newId()}.${clean[0] == 0x89 ? 'png' : 'jpg'}')).writeAsBytes(clean, flush: true),
-    );
+    final file = await _keep(x, newId());
+    file == null ? skipped++ : files.add(file);
   }
   return (files: files, skipped: skipped);
 }

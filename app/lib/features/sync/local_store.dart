@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
 
 import '../../core/sport.dart';
+import '../record/engine/geo.dart';
 import '../record/engine/track.dart';
 
 /// Upload state of a finished recording.
@@ -39,7 +40,9 @@ typedef PendingEdit = ({
   String visibility,
   String? base,
 });
-typedef PendingPhoto = ({String id, String activityId, String file});
+
+/// [place] is where it was taken. Null for photos chosen from the gallery.
+typedef PendingPhoto = ({String id, String activityId, String file, LatLngPoint? place});
 
 /// Everything that must survive without a network: recordings with their GPS points, queued
 /// edits and photos, and a copy of the athlete's own activities for offline reading.
@@ -53,12 +56,17 @@ class LocalStore {
     await factory.openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 1,
+        version: 2,
         onConfigure: (db) async {
           await db.execute('pragma foreign_keys = on');
           // Every committed point is on disk even if the battery dies a moment later.
           await db.rawQuery('pragma journal_mode = wal');
           await db.execute('pragma synchronous = full');
+        },
+        onUpgrade: (db, _, _) async {
+          // Version 2 remembers where a photo was taken.
+          await db.execute('alter table photos add column lat real');
+          await db.execute('alter table photos add column lng real');
         },
         onCreate: (db, _) async {
           final b = db.batch()
@@ -77,7 +85,8 @@ class LocalStore {
               attempts integer not null default 0, next_attempt_ms integer not null default 0)''',
             )
             ..execute('''create table photos (id text primary key, user_id text not null, activity_id text not null,
-              file text not null, attempts integer not null default 0, next_attempt_ms integer not null default 0)''')
+              file text not null, attempts integer not null default 0, next_attempt_ms integer not null default 0,
+              lat real, lng real)''')
             ..execute('''create table cache (id text primary key, user_id text not null, started_at text not null,
               card text not null, track text)''')
             ..execute('create index cache_user on cache (user_id, started_at desc)')
@@ -245,8 +254,23 @@ class LocalStore {
 
   Future<void> clearEdit(String id) => db.delete('edits', where: 'activity_id = ?', whereArgs: [id]);
 
-  Future<void> queuePhoto(String userId, PendingPhoto p) =>
-      db.insert('photos', {'id': p.id, 'user_id': userId, 'activity_id': p.activityId, 'file': p.file});
+  Future<void> queuePhoto(String userId, PendingPhoto p) => db.insert('photos', {
+    'id': p.id, 'user_id': userId, 'activity_id': p.activityId, 'file': p.file,
+    'lat': p.place?.lat, 'lng': p.place?.lng, //
+  });
+
+  static PendingPhoto _photo(Map<String, Object?> r) => (
+    id: r['id'] as String,
+    activityId: r['activity_id'] as String,
+    file: r['file'] as String,
+    place: r['lat'] == null ? null : (lat: r['lat'] as double, lng: r['lng'] as double),
+  );
+
+  /// Photos of an activity that are still on this phone, in the order they were added.
+  Future<List<PendingPhoto>> photosOf(String activityId) async => [
+    for (final r in await db.query('photos', where: 'activity_id = ?', whereArgs: [activityId], orderBy: 'rowid'))
+      _photo(r),
+  ];
 
   /// Photos wait until their activity exists on the server.
   Future<List<({PendingPhoto photo, int attempts})>> duePhotos(String userId, int now) async => [
@@ -254,18 +278,17 @@ class LocalStore {
       'select * from photos where user_id = ? and next_attempt_ms <= ? and activity_id not in (select id from recordings)',
       [userId, now],
     ))
-      (
-        photo: (id: r['id'] as String, activityId: r['activity_id'] as String, file: r['file'] as String),
-        attempts: r['attempts'] as int,
-      ),
+      (photo: _photo(r), attempts: r['attempts'] as int),
   ];
 
   Future<void> clearPhoto(String id) => db.delete('photos', where: 'id = ?', whereArgs: [id]);
 
+  /// Photos of a recording still under way are not waiting for anything yet.
   Future<int> pendingCount(String userId) async => Sqflite.firstIntValue(
     await db.rawQuery(
       '''select (select count(*) from recordings where user_id = ?1 and status = 'finished')
-        + (select count(*) from edits where user_id = ?1) + (select count(*) from photos where user_id = ?1)''',
+        + (select count(*) from edits where user_id = ?1) + (select count(*) from photos where user_id = ?1
+          and activity_id not in (select id from recordings where status <> 'finished'))''',
       [userId],
     ),
   )!;

@@ -114,6 +114,38 @@ test('photo files follow activity visibility', async () => {
   assert.deepEqual([await reads(ann), await reads(fan), await reads(eve)], [1, 1, 0]);
   await assert.rejects(h.as(eve, 'insert into activity_photos (activity_id, path) values ($1, $2)', [ids.public, `${eve}/${ids.public}/b.jpg`]), denied);
 });
+test('photo pins never show a place the route hides', async () => {
+  const east = (m) => HOME.lng + m / 111195 / Math.cos((HOME.lat * Math.PI) / 180);
+  const add = async (name, lat, lng) => {
+    const path = `${ann}/${ids.public}/${name}.jpg`;
+    await h.as(ann, 'insert into activity_photos (activity_id, path) values ($1, $2)', [ids.public, path]);
+    if (lat != null) await h.as(ann, 'select place_photo($1, $2, $3)', [path, lat, lng]);
+    return path;
+  };
+  const middle = await add('middle', HOME.lat, east(1500));
+  await add('door', HOME.lat, east(20)); await add('finish', HOME.lat, east(2990));
+  await add('elsewhere', HOME.lat + 0.01, east(1500)); await add('gallery');
+  const pins = async (u, id = ids.public) => (await h.as(u, 'select * from photo_places($1)', [id])).map((r) => r.path.split('/').at(-1).slice(0, -4));
+  assert.deepEqual((await pins(ann)).sort(), ['door', 'elsewhere', 'finish', 'middle'], 'the owner sees all that have a place');
+  assert.deepEqual(await pins(eve), ['middle']);
+  const [row] = await h.as(eve, 'select * from photo_places($1)', [ids.public]);
+  assert.ok(Math.abs(row.lat - HOME.lat) < 1e-9 && Math.abs(row.lng - east(1500)) < 1e-9);
+  await h.as(ann, 'select set_hidden_radius(1600)');
+  assert.deepEqual(await pins(eve), [], 'a larger hidden distance applies to old photos');
+  await h.as(ann, 'select set_hidden_radius(0)');
+  assert.deepEqual((await pins(eve)).sort(), ['door', 'finish', 'middle'], 'nothing hidden: still not places off the route');
+  await h.as(ann, 'select set_hidden_radius(200)');
+  assert.deepEqual(await pins(eve, ids.private), []);
+  await assert.rejects(h.as(eve, 'select place_photo($1, 1, 1)', [middle]), /not found/);
+  await assert.rejects(h.as(ann, 'select place_photo($1, 91, 1)', [middle]), /not valid/);
+  await assert.rejects(h.as(eve, 'select * from private.photo_places'), denied);
+  await assert.rejects(h.as(null, 'select * from photo_places($1)', [ids.public], 'anon'), denied);
+  const data = (await h.as(ann, 'select export_my_data() d'))[0].d.photos;
+  assert.equal(data.filter((x) => x.lat != null).length, 4, 'places are in the export');
+  assert.equal((await h.as(eve, 'select export_my_data() d'))[0].d.photos.length, 0);
+  await h.as(ann, 'delete from activity_photos where activity_id = $1', [ids.public]);
+  assert.equal((await h.admin('select * from private.photo_places')).length, 0, 'the place goes with the photo');
+});
 test('blocking hides both people from each other', async () => {
   await h.as(ann, 'insert into blocked_users (blocker_id, blocked_id) values ($1, $2)', [ann, fan]);
   assert.equal(await sees(fan, ids.public), false);
