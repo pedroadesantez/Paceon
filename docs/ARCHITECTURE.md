@@ -51,7 +51,8 @@ use followers-only activities. Private activities never count.
 - **Reboot**: recording does not restart by itself; the activity is recoverable.
 - **Some Android vendors** (Xiaomi, Huawei, Tecno, Infinix, Samsung) kill background services
   unless the app is exempt from battery optimisation.
-- **GPS altitude is noisy**, so climb is smoothed and approximate without a barometer.
+- **GPS altitude is noisy**, so climb is smoothed and approximate without a barometer. Short stretches
+  that jump more than 50 m away are dropped, by the same rule in the app and in PostgreSQL.
 - **Hand-drawn routes use straight lines** between taps. Snapping to paths needs a routing server.
 - **Notifications are in-app** (Supabase Realtime). Push needs Firebase and Apple credentials.
 

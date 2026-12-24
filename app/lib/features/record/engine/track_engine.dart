@@ -43,6 +43,9 @@ class TrackEngine {
   static const gapMs = 45000;
   static const signalTimeoutMs = 10000;
 
+  /// Standing still for this long pauses the clock, when [autoPause] is on.
+  static const autoPauseMs = 6000;
+
   final Sport sport;
   RecordPhase phase = RecordPhase.ready;
   int? startedMs, endedMs;
@@ -57,7 +60,11 @@ class TrackEngine {
   int? _lastUsableMs, _lastFixMs;
   double? _lastAccuracy;
   double _speed = 0;
-  final _climb = ClimbMeter();
+  double? _climb;
+  int _climbAt = 0;
+  bool _autoPause = false, _autoPaused = false;
+  Fix? _still;
+  int? _stillSinceMs;
   Fix? _jump;
   int _jumps = 0;
   int? _clockOffset;
@@ -65,7 +72,21 @@ class TrackEngine {
   int get segment => _segment;
   int get activeMsStored => _activeMs;
   int? get resumedMs => _resumedMs;
-  double? get elevationGain => _climb.gain;
+
+  /// The clock has stopped by itself and starts again on the next movement. The phase stays
+  /// [RecordPhase.recording].
+  bool get autoPaused => _autoPaused;
+
+  /// The same figure the finished activity gets. Worked out again only when there are new points,
+  /// because later readings can show that earlier ones were wrong.
+  double? get elevationGain {
+    if (_climbAt != points.length) {
+      _climbAt = points.length;
+      _climb = climbOf(points, smoothAltitudes(points));
+    }
+    return _climb;
+  }
+
   double? get accuracy => _lastAccuracy;
 
   int activeMs(int now) => _activeMs + (_resumedMs == null ? 0 : math.max(0, now - _resumedMs!));
@@ -81,6 +102,23 @@ class TrackEngine {
     return a <= 12 ? Signal.good : (a <= maxAccuracyM ? Signal.fair : Signal.weak);
   }
 
+  void setAutoPause(bool on, int now) {
+    _autoPause = on;
+    if (!on && _autoPaused) _break(now);
+    _still = null;
+    _stillSinceMs = null;
+  }
+
+  /// Opens a new segment, and starts the clock again if it had stopped by itself.
+  void _break(int ms) {
+    _segment++;
+    if (_autoPaused) {
+      _autoPaused = false;
+      _resumedMs = ms;
+      _last = null;
+    }
+  }
+
   void start(int now) {
     assert(phase == RecordPhase.ready);
     startedMs = now;
@@ -92,6 +130,9 @@ class TrackEngine {
     if (phase != RecordPhase.recording) return;
     _activeMs = activeMs(now);
     _resumedMs = null;
+    _autoPaused = false;
+    _still = null;
+    _stillSinceMs = null;
     _speed = 0;
     phase = RecordPhase.paused;
   }
@@ -125,31 +166,67 @@ class TrackEngine {
     _lastAccuracy = fix.accuracy;
     if (phase != RecordPhase.recording) return FixOutcome.notRecording;
     if (fix.accuracy > maxAccuracyM || !fix.lat.isFinite || !fix.lng.isFinite) return FixOutcome.weak;
-    if (fix.timeMs < _resumedMs! || (_last != null && fix.timeMs <= _last!.timeMs)) return FixOutcome.stale;
+    if ((_resumedMs != null && fix.timeMs < _resumedMs!) ||
+        (_last != null && fix.timeMs <= _last!.timeMs) ||
+        (_still != null && fix.timeMs <= _still!.timeMs)) {
+      return FixOutcome.stale;
+    }
     if (fix.mocked) mocked = true;
 
     final previousUsable = _lastUsableMs;
     final last = _last;
-    if (last != null && previousUsable != null && fix.timeMs - previousUsable > gapMs) {
+    if (!_autoPaused && last != null && previousUsable != null && fix.timeMs - previousUsable > gapMs) {
       // Signal was lost. We do not know the path taken, so we do not count it.
-      _segment++;
+      _break(fix.timeMs);
       return _accept(fix, null);
     }
     if (last == null) return _accept(fix, null);
 
     final moved = haversine(last.lat, last.lng, fix.lat, fix.lng);
     final seconds = (fix.timeMs - last.timeMs) / 1000;
-    if (math.max(0, moved - fix.accuracy) / seconds > sport.maxSpeed) return _onJump(fix);
+    // After a long stop, a leap looks slow when measured from when the stop began.
+    final still = _autoPaused ? _still : null;
+    final leap = still == null ? moved : haversine(still.lat, still.lng, fix.lat, fix.lng);
+    final leapSeconds = still == null ? seconds : (fix.timeMs - still.timeMs) / 1000;
+    if (math.max(0, leap - fix.accuracy) / leapSeconds > sport.maxSpeed) return _onJump(fix);
     _jumps = 0;
     _jump = null;
     _lastUsableMs = fix.timeMs;
 
     final standing = fix.speed != null && fix.speed! < 0.3 && moved < fix.accuracy * 2;
-    if (standing || moved < (fix.accuracy * 0.5).clamp(3.0, 10.0)) {
+    // GPS drifts while standing, so waking up takes real speed or a clear distance.
+    final drifting = _autoPaused && (fix.speed ?? 1) < 0.5 && moved < fix.accuracy * 2;
+    if (standing || drifting || moved < (fix.accuracy * 0.5).clamp(3.0, 10.0)) {
       if (standing || seconds > 5) _speed = 0;
+      _onStationary(fix, standing);
       return FixOutcome.stationary;
     }
+    if (_autoPaused) {
+      // Start from the last reading of the stop, so the first steps count.
+      final from = still != null && fix.timeMs - still.timeMs <= 10000 ? still : null;
+      _break(from?.timeMs ?? fix.timeMs);
+      if (from != null) _append(_point(from));
+    }
+    _still = null;
+    _stillSinceMs = null;
     return _accept(fix, moved / seconds);
+  }
+
+  /// Only a phone that reports no speed counts as standing. Lost signal never pauses the clock.
+  void _onStationary(Fix fix, bool standing) {
+    if (standing) {
+      _still = fix;
+      final since = _stillSinceMs ??= fix.timeMs;
+      if (_autoPause && !_autoPaused && fix.timeMs - since >= autoPauseMs) {
+        // The clock goes back to when the stop began.
+        _activeMs = activeMs(since);
+        _resumedMs = null;
+        _autoPaused = true;
+      }
+    } else if (!_autoPaused) {
+      _still = null;
+      _stillSinceMs = null;
+    }
   }
 
   /// One bad reading is dropped. Five in a row that agree with each other mean the earlier
@@ -163,7 +240,9 @@ class TrackEngine {
     _jumps = agrees ? _jumps + 1 : 1;
     _jump = fix;
     if (_jumps < 5) return FixOutcome.jump;
-    _segment++;
+    _break(fix.timeMs);
+    _still = null;
+    _stillSinceMs = null;
     _jumps = 0;
     _jump = null;
     return _accept(fix, null);
@@ -173,27 +252,24 @@ class TrackEngine {
     _lastUsableMs = f.timeMs;
     final speed = f.speed ?? measured;
     if (speed != null) _speed = _speed == 0 ? speed : _speed * 0.6 + speed * 0.4;
-    _append(
-      TrackPoint(
-        segment: _segment,
-        timeMs: f.timeMs,
-        lat: f.lat,
-        lng: f.lng,
-        accuracy: f.accuracy,
-        altitude: f.altitude,
-        speed: f.speed,
-      ),
-    );
+    _append(_point(f));
     return FixOutcome.accepted;
   }
+
+  TrackPoint _point(Fix f) => TrackPoint(
+    segment: _segment,
+    timeMs: f.timeMs,
+    lat: f.lat,
+    lng: f.lng,
+    accuracy: f.accuracy,
+    altitude: f.altitude,
+    speed: f.speed,
+  );
 
   void _append(TrackPoint p) {
     final last = points.lastOrNull;
     if (last != null && last.segment == p.segment) distance += haversine(last.lat, last.lng, p.lat, p.lng);
     points.add(p);
     _last = p;
-    // Live climb smooths over the last five altitudes; the summary uses a centred window.
-    final tail = points.reversed.take(5).where((q) => q.segment == p.segment && q.altitude != null).toList();
-    if (tail.isNotEmpty) _climb.add(tail.fold(0.0, (s, q) => s + q.altitude!) / tail.length, p.segment);
   }
 }

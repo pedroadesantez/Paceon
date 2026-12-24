@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../core/widgets/ui.dart';
 import '../activities/activity.dart';
 import '../auth/auth_service.dart';
+import '../record/record_options.dart';
 
 class _Group extends StatelessWidget {
   const _Group(this.title, this.children);
@@ -125,6 +126,7 @@ class SettingsScreen extends ConsumerWidget {
               onChanged: (v) => save({'theme': v}),
             ),
           ]),
+          const _Group('Recording', [RecordOptionSwitches()]),
           _Group('Your data', [
             link(Icons.download_outlined, 'Export your data', '/settings/export'),
             link(Icons.delete_outline_rounded, 'Delete account', '/settings/delete'),

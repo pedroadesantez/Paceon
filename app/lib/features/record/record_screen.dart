@@ -19,6 +19,7 @@ import 'camera_screen.dart';
 import 'engine/geo.dart';
 import 'engine/track_engine.dart';
 import 'location_source.dart';
+import 'record_options.dart';
 import 'recorder.dart';
 
 /// What to tell someone whose route is not being recorded right now. Null when all is well.
@@ -199,6 +200,7 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
                   child: Padding(
                     padding: const EdgeInsets.all(12),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         IconButton.filled(
                           tooltip: active ? 'Hide. Recording continues' : 'Close',
@@ -211,7 +213,23 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
                           icon: Icon(active ? Icons.keyboard_arrow_down_rounded : Icons.close_rounded),
                         ),
                         const Spacer(),
-                        SignalPill(signal: _r.engine.signal(_r.now()), accuracy: _r.engine.accuracy),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            SignalPill(signal: _r.engine.signal(_r.now()), accuracy: _r.engine.accuracy),
+                            const SizedBox(height: 8),
+                            IconButton.filled(
+                              tooltip: 'Recording options',
+                              style: IconButton.styleFrom(
+                                backgroundColor: c.surface,
+                                foregroundColor: c.ink,
+                                minimumSize: const Size.square(48),
+                              ),
+                              onPressed: () => unawaited(showRecordOptions(context)),
+                              icon: const Icon(Icons.tune_rounded),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -236,7 +254,9 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
                     else if (active && _r.locationError != null)
                       const _Warning('Location is off. The clock is running, but distance is not being recorded.')
                     else if (warning != null)
-                      _Warning(warning),
+                      _Warning(warning)
+                    else if (_r.engine.autoPaused)
+                      const AutoPausedNote(),
                     active ? LiveStats(engine: _r.engine, now: _r.now(), units: ref.watch(unitsProvider)) : _picker(),
                     const SizedBox(height: 16),
                     _controls(),
@@ -369,6 +389,26 @@ class LiveStats extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Says why the clock is standing still.
+class AutoPausedNote extends StatelessWidget {
+  const AutoPausedNote({super.key});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        children: [
+          Icon(Icons.motion_photos_paused_outlined, size: 20, color: context.colors.voltInk),
+          const SizedBox(width: 8),
+          Expanded(child: Text('Auto-paused. The clock starts again when you move.', style: context.text.titleSmall)),
+        ],
+      ),
+    ),
+  );
 }
 
 class SignalPill extends StatelessWidget {

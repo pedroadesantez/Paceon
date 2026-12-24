@@ -16,6 +16,9 @@ function track() {
     lat += (Math.cos(i / 160) * v * 3 + rnd() * 2) / 111195; lng += (Math.sin(i / 160) * v * 3 + rnd() * 2) / 111195;
     points.push([seg, t0 + t * 1000, +lat.toFixed(7), +lng.toFixed(7), i % 50 === 7 ? null : +(1650 + Math.sin(i / 120) * 38 + rnd() * 5).toFixed(1), 6, +v.toFixed(2)]);
   }
+  // Bad altitudes: one alone, ten the same in a row, and two where the second segment starts.
+  for (let i = 500; i < 510; i++) points[i][4] = 1029;
+  for (const [i, v] of [[300, 3.5], [800, -14], [801, -12.5]]) points[i][4] = v;
   return { started_ms: t0, ended_ms: t0 + t * 1000 + 5000, duration_s: 4200, points };
 }
 

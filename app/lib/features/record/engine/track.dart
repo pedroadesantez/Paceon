@@ -70,7 +70,7 @@ class TrackSummary {
   factory TrackSummary.of(List<TrackPoint> p) {
     final n = p.length;
     final d = List.filled(n, 0.0), t = List.filled(n, 0.0);
-    final alt = List<double?>.filled(n, null);
+    final alt = smoothAltitudes(p);
     var maxSpeed = 0.0;
     for (var i = 0; i < n; i++) {
       if (i > 0) {
@@ -82,28 +82,19 @@ class TrackSummary {
       if (i >= 4 && p[i - 4].segment == p[i].segment && p[i].timeMs > p[i - 4].timeMs) {
         maxSpeed = math.max(maxSpeed, (d[i] - d[i - 4]) / ((p[i].timeMs - p[i - 4].timeMs) / 1000));
       }
-      var sum = 0.0, count = 0;
-      for (var k = math.max(0, i - 2); k <= math.min(n - 1, i + 2); k++) {
-        if (p[k].segment == p[i].segment && p[k].altitude != null) {
-          sum += p[k].altitude!;
-          count++;
-        }
-      }
-      if (count > 0) alt[i] = sum / count;
     }
     final every = math.max(1, n ~/ 120);
-    return TrackSummary._(n == 0 ? 0 : d.last, maxSpeed, _gain(alt, p), _splits(d, t, 1000), _splits(d, t, 1609.344), [
-      for (var i = 0; i < n; i += every)
-        if (alt[i] != null) (metres: d[i], altitude: alt[i]!),
-    ]);
-  }
-
-  static double? _gain(List<double?> alt, List<TrackPoint> p) {
-    final climb = ClimbMeter();
-    for (var i = 0; i < alt.length; i++) {
-      if (alt[i] != null) climb.add(alt[i]!, p[i].segment);
-    }
-    return climb.gain;
+    return TrackSummary._(
+      n == 0 ? 0 : d.last,
+      maxSpeed,
+      climbOf(p, alt),
+      _splits(d, t, 1000),
+      _splits(d, t, 1609.344),
+      [
+        for (var i = 0; i < n; i += every)
+          if (alt[i] != null) (metres: d[i], altitude: alt[i]!),
+      ],
+    );
   }
 
   static List<Split> _splits(List<double> d, List<double> t, double unit) {
@@ -122,6 +113,62 @@ class TrackSummary {
     }
     return out;
   }
+}
+
+/// The altitudes, with null for those that cannot be right. A phone can repeat a wrong one, off by
+/// a thousand metres, for many readings, which would count as a huge climb.
+///
+/// Splits the altitudes wherever they jump more than 50 m between two readings, then drops every
+/// stretch of under 60 readings that lies beside a longer one. Mirrors `private.clean_altitudes`.
+List<double?> cleanAltitudes(List<TrackPoint> p) {
+  final stretches = <List<int>>[];
+  double? before;
+  for (var i = 0; i < p.length; i++) {
+    final v = p[i].altitude;
+    if (v == null) continue;
+    if (before == null || (v - before).abs() > 50) stretches.add([]);
+    stretches.last.add(i);
+    before = v;
+  }
+  final out = List<double?>.filled(p.length, null);
+  for (final (k, s) in stretches.indexed) {
+    final beside = math.max(
+      k == 0 ? 0 : stretches[k - 1].length,
+      k == stretches.length - 1 ? 0 : stretches[k + 1].length,
+    );
+    if (s.length < 60 && beside > s.length) continue;
+    for (final i in s) {
+      out[i] = p[i].altitude;
+    }
+  }
+  return out;
+}
+
+/// Each clean altitude averaged with up to two on either side, within its segment.
+List<double?> smoothAltitudes(List<TrackPoint> p) {
+  final clean = cleanAltitudes(p);
+  return [
+    for (var i = 0; i < p.length; i++)
+      () {
+        var sum = 0.0, count = 0;
+        for (var k = math.max(0, i - 2); k <= math.min(p.length - 1, i + 2); k++) {
+          if (p[k].segment == p[i].segment && clean[k] != null) {
+            sum += clean[k]!;
+            count++;
+          }
+        }
+        return count == 0 ? null : sum / count;
+      }(),
+  ];
+}
+
+/// Total climb of a track, or null without any altitude.
+double? climbOf(List<TrackPoint> p, List<double?> alt) {
+  final climb = ClimbMeter();
+  for (var i = 0; i < alt.length; i++) {
+    if (alt[i] != null) climb.add(alt[i]!, p[i].segment);
+  }
+  return climb.gain;
 }
 
 /// Climb with 4 m of hysteresis: smaller changes are GPS noise.

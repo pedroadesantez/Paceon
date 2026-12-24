@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:paceon/core/format.dart';
 import 'package:paceon/core/sport.dart';
 import 'package:paceon/features/record/engine/track.dart';
 import 'package:paceon/features/record/engine/track_engine.dart';
 import 'package:paceon/features/record/recorder.dart';
+import 'package:paceon/features/record/voice.dart';
 import 'package:paceon/features/sync/local_store.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -84,6 +86,61 @@ void main() {
     await b.save(title: 't', description: '', visibility: 'public', sport: Sport.run);
     expect((await store.notUploaded('u')).single.activeMs, 150000);
     expect(await store.unfinished('u'), isNull);
+  });
+
+  test('an automatic pause is saved, survives a crash and speaks', () async {
+    final a = make(), said = <String>[];
+    final coach = VoiceCoach(a, say: said.add, units: () => const Units());
+    addTearDown(coach.dispose);
+    await begin(a);
+    var at = 0.0;
+    Future<void> go(int seconds, double speed) async {
+      for (var i = 0; i < seconds; i++) {
+        clock += 1000;
+        at += speed;
+        gps.out!.add(Fix(timeMs: clock, lat: 0, lng: at / 111195, accuracy: 5, speed: speed));
+        await pumpEventQueue(times: 1);
+      }
+    }
+
+    await go(400, 3);
+    await go(60, 0);
+    expect(a.engine.autoPaused, isTrue);
+    await pumpEventQueue();
+    expect(said, ['1 kilometre. Time, 5 minutes 35 seconds. Last kilometre, 5 minutes 35 seconds.', 'Paused']);
+
+    final b = make();
+    expect(await b.recover('u'), isTrue);
+    expect(b.engine.activeMs(clock), 401000, reason: 'the stop is not counted after a crash either');
+
+    await go(400, 3);
+    await pumpEventQueue();
+    expect(said.skip(2), ['Resumed', startsWith('2 kilometres. Time, 11 minutes')]);
+    coach.enabled = false;
+    await go(400, 3);
+    await pumpEventQueue();
+    expect(said, hasLength(4));
+    final live = a.engine.distance,
+        id = await a.save(title: 't', description: '', visibility: 'public', sport: Sport.run);
+    final points = await store.points(id);
+    expect(TrackSummary.of(points).distance, closeTo(live, .01), reason: 'both points of a restart are stored');
+    expect((await store.notUploaded('u')).single.activeMs, closeTo(1200000, 2000));
+  });
+
+  test('what the voice says', () {
+    expect(spokenDuration(3661), '1 hour 1 minute 1 second');
+    expect(spokenDuration(360), '6 minutes');
+    expect(spokenDuration(0), '0 seconds');
+    final ride = TrackEngine(Sport.ride)..start(t0), cues = VoiceCues();
+    String? last;
+    for (var s = 0; s <= 210; s++) {
+      ride.onFix(Fix(timeMs: t0 + s * 1000, lat: 0, lng: s * 8 / 111195, accuracy: 5, speed: 8), t0 + s * 1000);
+      last = cues.next(ride, t0 + s * 1000, const Units(imperial: true)) ?? last;
+    }
+    expect(last, matches(r'^1 mile\. Time, 3 minutes 2\d seconds\. Average speed, 1[78]\.\d miles per hour\.$'));
+    // Joining halfway: the time of that kilometre is unknown, so it is not made up.
+    final late = VoiceCues();
+    expect(late.next(ride, t0 + 210000, const Units()), isNull);
   });
 
   test('discard removes the recording and its points', () async {

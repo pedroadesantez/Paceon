@@ -7,7 +7,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../features/record/location_source.dart';
+import '../features/record/record_options.dart';
 import '../features/record/recorder.dart';
+import '../features/record/voice.dart';
 import '../features/sync/local_store.dart';
 import '../features/sync/supabase_gateway.dart';
 import '../features/sync/sync_engine.dart';
@@ -88,7 +90,16 @@ final themeModeProvider = Provider<ThemeMode>((ref) => ref.watch(meProvider).val
 
 final recorderProvider = Provider<Recorder>((ref) {
   final r = Recorder(store: ref.watch(storeProvider), source: DeviceLocation(), newId: const Uuid().v4);
-  ref.onDispose(r.dispose);
+  final coach = VoiceCoach(r, say: DeviceVoice().say, units: () => ref.read(unitsProvider));
+  ref.listen(recordOptionsProvider, (_, next) {
+    final o = next.value ?? RecordOptionsNotifier.defaults;
+    r.autoPause = o.autoPause;
+    coach.enabled = o.voice;
+  }, fireImmediately: true);
+  ref.onDispose(() {
+    unawaited(coach.dispose());
+    unawaited(r.dispose());
+  });
   return r;
 });
 

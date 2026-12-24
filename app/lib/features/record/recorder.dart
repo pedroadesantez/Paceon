@@ -44,15 +44,30 @@ class Recorder {
   StreamSubscription<Fix>? _sub;
   Future<void> _writes = Future.value();
   Timer? _retry;
+  bool _autoPause = true;
+
+  /// How many points of the current recording have been handed to storage.
+  int _stored = 0;
   bool _wantLocation = false;
 
   RecordPhase get phase => engine.phase;
   bool get active => phase == RecordPhase.recording || phase == RecordPhase.paused;
 
+  bool get autoPause => _autoPause;
+  set autoPause(bool on) {
+    _autoPause = on;
+    final wasPaused = engine.autoPaused;
+    engine.setAutoPause(on, now());
+    if (wasPaused != engine.autoPaused) unawaited(_saveClock());
+    _changes.add(null);
+  }
+
+  TrackEngine _fresh(Sport sport) => TrackEngine(sport)..setAutoPause(_autoPause, now());
+
   /// Warms up the GPS before Start so the first point is a good one.
   Future<void> prepare(Sport sport) async {
     if (active) return;
-    engine = TrackEngine(sport);
+    engine = _fresh(sport);
     id = null;
     await _listen(recording: false);
   }
@@ -71,6 +86,7 @@ class Recorder {
     _userId = userId;
     photos = const [];
     storageError = null;
+    _stored = 0;
     engine.start(t);
     _changes.add(null);
     await _listen(recording: true);
@@ -169,7 +185,8 @@ class Recorder {
       segment: r.segment,
       points: points,
       mocked: r.mocked,
-    );
+    )..setAutoPause(_autoPause, now());
+    _stored = points.length;
     id = r.id;
     _userId = userId;
     photos = await store.photosOf(r.id);
@@ -189,7 +206,7 @@ class Recorder {
   }
 
   void _reset() {
-    engine = TrackEngine(engine.sport);
+    engine = _fresh(engine.sport);
     id = null;
     photos = const [];
     _changes.add(null);
@@ -239,8 +256,12 @@ class Recorder {
   void _onFix(Fix fix) {
     lastFix = fix;
     locationError = null;
-    if (engine.onFix(fix, now()) == FixOutcome.accepted) {
-      final current = id!, seq = engine.points.length - 1, p = engine.points.last;
+    final wasPaused = engine.autoPaused;
+    engine.onFix(fix, now());
+    if (engine.autoPaused != wasPaused) unawaited(_saveClock());
+    // Waking from an automatic pause adds two points at once.
+    while (id != null && _stored < engine.points.length) {
+      final current = id!, seq = _stored++, p = engine.points[seq];
       final distance = engine.distance, mocked = engine.mocked;
       unawaited(_write(() => store.addPoint(current, seq, p, distance, mocked)));
     }

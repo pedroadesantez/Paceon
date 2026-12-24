@@ -62,6 +62,45 @@ test('altitude noise is not climb, a real hill is', async () => {
   assert.equal((await row(none.id)).elevation_gain_m, null);
 });
 
+test('a wrong altitude is not climb, and saved activities are repaired', async () => {
+  const cat = await h.user('cat'), start = Date.now() - 9 * day;
+  const wild = (m) => (m > 1000 && m <= 1300 ? 1029 : m < 30 ? 5 : 2090) // 20 readings in a row, and the first two;
+  const { id } = await h.sync(cat, { start, alt: wild });
+  const good = await row(id);
+  assert.equal(good.elevation_gain_m, 0);
+  assert.ok(good.elevation_profile.every((p) => p[1] === 2090), 'no dip in the chart');
+  const hill = await h.sync(cat, { start: start - day, alt: (m) => 1600 + m * 0.05 });
+  const before = await row(hill.id);
+
+  // As the old version saved it: climb, chart, a route made from it, a badge and its notification.
+  const bad = [2085, JSON.stringify([[0, 2090], [1000, 5], [2000, 2090]])];
+  const breakIt = () => h.admin('update activities set elevation_gain_m = $1, elevation_profile = $2 where id = $3', [...bad, id]);
+  await breakIt();
+  const [{ r }] = await h.as(cat, `select create_route('Loop', '', 'run', false, $1) r`, [id]);
+  await h.admin(`insert into user_achievements values ($1, 'climb-500', $2)`, [cat, id]);
+  await h.admin(`select private.notify($1, 'achievement', null, $2, null, null, 'climb-500')`, [cat, id]);
+  const badges = () => h.admin(`select 1 from user_achievements where user_id = $1 and achievement_id = 'climb-500'
+    union all select 1 from notifications where user_id = $1 and achievement_id = 'climb-500'`, [cat]);
+  assert.equal((await badges()).length, 2);
+
+  assert.equal((await h.admin('select private.repair_climb() n'))[0].n, 1, 'only the wrong one');
+  const fixed = await row(id);
+  assert.equal(fixed.elevation_gain_m, 0);
+  assert.deepEqual(fixed.elevation_profile, good.elevation_profile, 'the same as a new upload');
+  assert.equal((await h.admin('select elevation_gain_m g from routes where id = $1', [r]))[0].g, 0);
+  assert.equal((await badges()).length, 0);
+  assert.deepEqual(await row(hill.id), before, 'others are untouched');
+  const first = (await h.admin(`select count(*)::int n from user_achievements where user_id = $1`, [cat]))[0].n;
+  assert.ok(first > 0, 'other badges stay');
+
+  await h.admin(`update activities set elevation_gain_m = 800 where id = $1`, [hill.id]);
+  await h.admin(`insert into user_achievements values ($1, 'climb-500', $2)`, [cat, hill.id]);
+  await breakIt();
+  await h.admin('select private.repair_climb()');
+  assert.equal((await badges()).length, 1, 'a badge that is still earned stays');
+  await assert.rejects(h.as(cat, 'select private.repair_climb()'), /permission denied/);
+});
+
 test('cheating and overlaps are kept but not ranked', async () => {
   const s = Date.now() - 20 * day;
   const reason = async (o) => (await row((await h.sync(bob, o)).id)).ineligible_reason;
