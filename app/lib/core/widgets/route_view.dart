@@ -91,7 +91,7 @@ class _RoutePainter extends CustomPainter {
   bool shouldRepaint(_RoutePainter old) => !identical(old.lines, lines) || old.color != color || old.grid != grid;
 }
 
-String _hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+String hexColor(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
 
 Map<String, dynamic> linesGeoJson(List<List<LatLngPoint>> lines) => {
   'type': 'FeatureCollection',
@@ -144,7 +144,7 @@ Map<String, dynamic> photosGeoJson(List<LatLngPoint> photos) => {
 };
 
 /// A round camera badge with a point at the bottom, as a PNG for the map.
-Future<Uint8List> _photoPin(Color fill, Color icon, double ratio) async {
+Future<Uint8List> photoPin(Color fill, Color icon, double ratio) async {
   const width = 40.0, height = 48.0, centre = Offset(20, 20);
   final recorder = ui.PictureRecorder(), canvas = Canvas(recorder)..scale(ratio);
   final shape = Path.combine(
@@ -278,12 +278,12 @@ class _RouteMapState extends ConsumerState<RouteMap> {
   Future<void> _addRoute() async {
     final map = _map!,
         c = context.colors,
-        line = _hex(c.voltInk),
-        ground = _hex(c.ground),
-        ink = _hex(c.ink),
-        danger = _hex(c.danger),
+        line = hexColor(c.voltInk),
+        ground = hexColor(c.ground),
+        ink = hexColor(c.ink),
+        danger = hexColor(c.danger),
         ratio = MediaQuery.devicePixelRatioOf(context);
-    final pin = await _photoPin(c.ink, c.ground, ratio);
+    final pin = await photoPin(c.ink, c.ground, ratio);
     await map.addGeoJsonSource('route', linesGeoJson(widget.lines));
     await map.addGeoJsonSource('marks', pointsGeoJson(widget.markers));
     await map.addGeoJsonSource('photos', photosGeoJson(widget.photos));

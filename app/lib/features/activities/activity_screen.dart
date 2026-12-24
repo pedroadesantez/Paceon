@@ -16,6 +16,8 @@ import '../../core/widgets/avatar.dart';
 import '../../core/widgets/charts.dart';
 import '../../core/widgets/route_view.dart';
 import '../../core/widgets/ui.dart';
+import '../flyover/flyover_path.dart';
+import '../flyover/flyover_screen.dart';
 import '../record/engine/geo.dart';
 import '../record/gpx.dart';
 import '../record/save_screen.dart';
@@ -204,6 +206,40 @@ class _Body extends ConsumerWidget {
   final Activity a;
   final bool mine, focusComment;
 
+  Future<void> _flyover(
+    BuildContext context,
+    WidgetRef ref,
+    List<List<LatLngPoint>> lines,
+    List<String> pinned,
+    Map<String, LatLngPoint>? places,
+  ) async {
+    var urls = const <String, String>{};
+    if (pinned.isNotEmpty) {
+      try {
+        urls = await ref.read(photoUrlsProvider(a.photos.join('\n')).future);
+      } catch (_) {
+        // The flight is still worth seeing without the photos.
+      }
+    }
+    if (!context.mounted) return;
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => FlyoverScreen(
+          lines: lines,
+          title: a.title,
+          units: ref.read(unitsProvider),
+          photos: [
+            for (final path in pinned)
+              if (urls[path] case final url?) (place: places![path]!, url: url),
+          ],
+          profile: a.profile,
+          distanceM: mine ? a.distanceM : null,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final u = ref.watch(unitsProvider), c = context.colors, e = u.effort(a.sport, a.avgSpeed);
@@ -248,6 +284,15 @@ class _Body extends ConsumerWidget {
                         showPhoto(context, NetworkImage(url), 'Activity photo ${a.photos.indexOf(pinned[i]) + 1}');
                       }
                     }),
+                  ),
+                ),
+              if (FlyoverPath(lines).total >= 100)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: FilledButton.icon(
+                    onPressed: () => attempt(context, () => _flyover(context, ref, lines, pinned, places)),
+                    icon: const Icon(Icons.flight_takeoff_rounded, size: 20),
+                    label: const Text('Flyover'),
                   ),
                 ),
               Padding(
