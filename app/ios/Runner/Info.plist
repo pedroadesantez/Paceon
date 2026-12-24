@@ -70,6 +70,8 @@
 	<string>Paceon uses your location to record the route, distance and pace of activities you start, including while the screen is off.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Paceon uses the camera when you take a photo during an activity.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Paceon does not record sound. The camera component declares this permission but Paceon never uses it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Paceon adds the photos you choose to your activities and profile.</string>
 	<key>UIBackgroundModes</key>

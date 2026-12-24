@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:camera/camera.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,11 +17,20 @@ import 'package:paceon/core/widgets/route_view.dart';
 import 'package:paceon/core/widgets/ui.dart';
 import 'package:paceon/features/auth/auth_screens.dart';
 import 'package:paceon/features/auth/auth_service.dart';
+import 'package:paceon/features/activities/activity.dart';
+import 'package:paceon/features/activities/activity_card.dart';
+import 'package:paceon/features/activities/activity_repository.dart';
+import 'package:paceon/features/record/camera_screen.dart';
 import 'package:paceon/features/record/engine/track.dart';
 import 'package:paceon/features/record/engine/track_engine.dart';
 import 'package:paceon/features/record/record_screen.dart';
 import 'package:paceon/features/sync/local_store.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class FakeUser extends UserIdNotifier {
+  @override
+  String? build() => 'me';
+}
 
 class FakeMapType extends MapTypeNotifier {
   @override
@@ -151,6 +161,106 @@ void main() {
       ),
     );
     expect(find.textContaining('never got a precise position'), findsOneWidget);
+  });
+
+  testWidgets('a card shows the route and counts the photos, which stay inside the activity', (t) async {
+    final a = Activity.fromJson({
+      'id': 'a', 'user_id': 'u', 'sport': 'run', 'title': 'Hills', 'started_at': '2026-01-01T06:00:00Z',
+      'duration_s': 600, 'elapsed_s': 600, 'distance_m': 2000, 'avg_speed_mps': 3, 'max_speed_mps': 4,
+      'updated_at': '2026-01-01T06:00:00Z', 'display_name': 'Ann', 'public_polylines': [r'_p~iF~ps|U_ulLnnqC'],
+      'photos': ['u/a/1.jpg', 'u/a/2.jpg'], //
+    });
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [unitsProvider.overrideWithValue(const Units()), userIdProvider.overrideWith(FakeUser.new)],
+        child: MaterialApp(
+          theme: buildTheme(Brightness.light),
+          home: Scaffold(body: SingleChildScrollView(child: ActivityCard(a))),
+        ),
+      ),
+    );
+    expect(find.byType(RoutePreview), findsOneWidget);
+    expect(find.byType(PhotoStrip), findsNothing);
+    expect(find.widgetWithText(TextButton, '2'), findsOneWidget);
+  });
+
+  testWidgets('your own card shows the whole route, or says why there is none', (t) async {
+    Future<void> show(List<String> exact) async {
+      final a = Activity.fromJson({
+        'id': 'a${exact.length}',
+        'user_id': 'me',
+        'sport': 'run',
+        'title': 'Short',
+        'started_at': '2026-01-01T06:00:00Z',
+        'duration_s': 60, 'elapsed_s': 60, 'distance_m': 200, 'avg_speed_mps': 3, 'max_speed_mps': 4,
+        'updated_at': '2026-01-01T06:00:00Z', 'display_name': 'Me', 'public_polylines': <String>[], //
+      });
+      await t.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            unitsProvider.overrideWithValue(const Units()),
+            userIdProvider.overrideWith(FakeUser.new),
+            exactRouteProvider.overrideWith((ref, id) async => exact),
+          ],
+          child: MaterialApp(
+            theme: buildTheme(Brightness.light),
+            home: Scaffold(body: SingleChildScrollView(child: ActivityCard(a))),
+          ),
+        ),
+      );
+      await t.pump();
+    }
+
+    await show([r'_p~iF~ps|U_ulLnnqC']);
+    expect(t.widget<RoutePreview>(find.byType(RoutePreview)).polylines, hasLength(1), reason: 'all of it was hidden');
+    await show([]);
+    expect(find.text(noRouteText), findsOneWidget);
+  });
+
+  test('zoom buttons match what the camera can do', () {
+    expect(zoomSteps(0.6, 8), [0.6, 1, 2]);
+    expect(zoomSteps(1, 4), [1, 2]);
+    expect(zoomSteps(1, 1), [1]);
+  });
+
+  testWidgets('camera controls work on a small phone and wait for the camera', (t) async {
+    t.view
+      ..physicalSize = const Size(320, 568)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final did = <String>[];
+    Widget controls({required bool ready}) => MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      home: Scaffold(
+        body: CameraControls(
+          ready: ready,
+          flash: FlashMode.auto,
+          zooms: const [0.6, 1, 2],
+          zoom: 1,
+          count: '3/8',
+          note: 'Pinned on your route',
+          onDone: () => did.add('done'),
+          onFlash: () => did.add('flash'),
+          onZoom: (z) => did.add('zoom $z'),
+          onShutter: () => did.add('shoot'),
+          onFlip: () => did.add('flip'),
+        ),
+      ),
+    );
+    await t.pumpWidget(controls(ready: false));
+    await t.tap(find.bySemanticsLabel('Take photo'));
+    expect(did, isEmpty);
+    await t.pumpWidget(controls(ready: true));
+    await t.tap(find.bySemanticsLabel('Take photo'));
+    await t.tap(find.text('2'));
+    await t.tap(find.byTooltip('Flash automatic'));
+    await t.tap(find.byTooltip('Switch camera'));
+    await t.tap(find.text('Done'));
+    expect(did, ['shoot', 'zoom 2.0', 'flash', 'flip', 'done']);
+    expect(find.text('1×'), findsOneWidget);
+    await expectLater(t, meetsGuideline(androidTapTargetGuideline));
+    await t.pumpAndSettle();
   });
 
   test('chart steps are round', () {

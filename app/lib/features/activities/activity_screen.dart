@@ -228,14 +228,19 @@ class _Body extends ConsumerWidget {
           child: ListView(
             padding: const EdgeInsets.only(bottom: 24),
             children: [
-              if (lines.isNotEmpty)
+              if (lines.isEmpty && pinned.isEmpty && exact != null)
+                RoutePreview(polylines: const [], color: c.sport(a.sport), height: 96, empty: noRouteText),
+              if (lines.isNotEmpty || pinned.isNotEmpty)
                 SizedBox(
                   height: 300,
                   child: RouteMap(
                     key: ValueKey(exact != null),
                     lines: lines,
                     inScrollView: true,
-                    markers: [(lines.first.first, 'start'), (lines.last.last, 'end')],
+                    initial: pinned.isEmpty ? null : places![pinned.first],
+                    markers: [
+                      if (lines.isNotEmpty) ...[(lines.first.first, 'start'), (lines.last.last, 'end')],
+                    ],
                     photos: [for (final path in pinned) places![path]!],
                     onPhoto: (i) => attempt(context, () async {
                       final url = (await ref.read(photoUrlsProvider(a.photos.join('\n')).future))[pinned[i]];

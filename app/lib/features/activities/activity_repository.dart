@@ -96,7 +96,10 @@ class ActivityRepository {
     final saved = await store.cachedTrack(userId, id);
     if (saved != null) return saved;
     final row = await db.from('activity_tracks').select('polylines').eq('activity_id', id).maybeSingle();
-    return List<String>.from(row?['polylines'] ?? const []);
+    if (row == null) return const [];
+    final track = List<String>.from(row['polylines'] ?? const []);
+    await store.cacheTrack(userId, id, track);
+    return track;
   }
 
   Future<void> setKudos(String id, bool give) => give

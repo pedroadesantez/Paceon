@@ -93,6 +93,9 @@ class _KudosState extends ConsumerState<KudosButton> with SingleTickerProviderSt
   }
 }
 
+/// Said in place of the route of your own activity when nothing could be drawn.
+const noRouteText = 'No route: GPS was not ready, or you did not move far enough.';
+
 class ActivityCard extends ConsumerWidget {
   const ActivityCard(this.a, {super.key, this.showAthlete = true});
   final Activity a;
@@ -101,6 +104,11 @@ class ActivityCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final units = ref.watch(unitsProvider), effort = units.effort(a.sport, a.avgSpeed), c = context.colors;
+    // You see your whole route. Others get the one with start and end hidden, which can leave
+    // nothing of a short activity.
+    final mine = a.userId == ref.watch(userIdProvider);
+    final exact = mine ? ref.watch(exactRouteProvider(a.id)).value : null;
+    final lines = exact ?? a.polylines;
     return Panel(
       padding: EdgeInsets.zero,
       onTap: () => context.push('/activity/${a.id}'),
@@ -166,10 +174,10 @@ class ActivityCard extends ConsumerWidget {
               ],
             ),
           ),
-          if (a.photos.isNotEmpty)
-            PhotoStrip(paths: a.photos, height: 180)
-          else if (a.polylines.isNotEmpty)
-            RoutePreview(polylines: a.polylines, color: c.sport(a.sport)),
+          if (lines.isNotEmpty)
+            RoutePreview(polylines: lines, color: c.sport(a.sport))
+          else if (exact != null)
+            RoutePreview(polylines: const [], color: c.sport(a.sport), height: 72, empty: noRouteText),
           Row(
             children: [
               const SizedBox(width: 4),
@@ -180,6 +188,14 @@ class ActivityCard extends ConsumerWidget {
                 icon: const Icon(Icons.chat_bubble_outline_rounded, size: 20, semanticLabel: 'Comments'),
                 label: Text('${a.comments}'),
               ),
+              // The photos themselves are inside the activity.
+              if (a.photos.isNotEmpty)
+                TextButton.icon(
+                  onPressed: () => context.push('/activity/${a.id}'),
+                  style: TextButton.styleFrom(foregroundColor: c.muted),
+                  icon: const Icon(Icons.photo_camera_outlined, size: 20, semanticLabel: 'Photos'),
+                  label: Text('${a.photos.length}'),
+                ),
             ],
           ),
         ],

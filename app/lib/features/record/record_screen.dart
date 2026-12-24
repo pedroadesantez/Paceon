@@ -7,7 +7,6 @@ import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../core/format.dart';
 import '../../core/providers.dart';
@@ -16,10 +15,10 @@ import '../../core/theme.dart';
 import '../../core/widgets/route_view.dart';
 import '../../core/widgets/ui.dart';
 import '../sync/local_store.dart';
+import 'camera_screen.dart';
 import 'engine/geo.dart';
 import 'engine/track_engine.dart';
 import 'location_source.dart';
-import 'photo_intake.dart';
 import 'recorder.dart';
 
 /// What to tell someone whose route is not being recorded right now. Null when all is well.
@@ -51,7 +50,6 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
     _changes = _r.changes.listen((_) => mounted ? setState(() {}) : null);
     _clock = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
     unawaited(_check(request: true));
-    if (_r.active) unawaited(attempt(context, _recoverPhoto));
   }
 
   @override
@@ -116,47 +114,25 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
     );
   }
 
-  /// Written before the camera opens, in case Android closes the app meanwhile.
-  static const _shotKey = 'camera-shot';
-
   Future<void> _photo() async {
     if (_r.photos.length >= Recorder.maxPhotos) {
       return showMessage(context, 'An activity can have up to ${Recorder.maxPhotos} photos.');
     }
-    final store = ref.read(storeProvider), recording = _r.id, before = _r.place;
-    await store.put(_shotKey, {'recording': recording, 'lat': before?.lat, 'lng': before?.lng});
-    try {
-      final file = await takePhoto(const Uuid().v4());
-      if (file != null) await _keepPhoto(file, _r.place ?? before);
-    } on PlatformException catch (e) {
-      if (!mounted) return;
-      showMessage(
-        context,
-        e.code.startsWith('camera_access')
-            ? 'Allow the camera for Paceon in your phone settings to take photos.'
-            : 'The camera could not be opened.',
-      );
-    } finally {
-      await store.put(_shotKey, null);
-    }
-  }
-
-  Future<void> _keepPhoto(File file, LatLngPoint? at) async {
-    await _r.addPhoto(file.path, at: at);
-    if (!mounted) return;
-    showMessage(
-      context,
-      at == null ? 'Photo saved, but without a place: the GPS signal is weak.' : 'Photo pinned here',
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => CameraScreen(
+          taken: _r.photos.length,
+          limit: Recorder.maxPhotos,
+          last: _r.photos.isEmpty ? null : File(_r.photos.last.file),
+          onPhoto: (file) async {
+            final at = _r.place;
+            await _r.addPhoto(file.path, at: at);
+            return at != null;
+          },
+        ),
+      ),
     );
-  }
-
-  Future<void> _recoverPhoto() async {
-    final store = ref.read(storeProvider), shot = await store.get(_shotKey);
-    if (shot == null) return;
-    await store.put(_shotKey, null);
-    if (shot['recording'] != _r.id || _r.photos.length >= Recorder.maxPhotos) return;
-    final file = await lostPhoto(const Uuid().v4()), lat = shot['lat'] as double?, lng = shot['lng'] as double?;
-    if (file != null) await _keepPhoto(file, lat == null || lng == null ? null : (lat: lat, lng: lng));
   }
 
   void _openPhoto(PendingPhoto photo) => showPhoto(

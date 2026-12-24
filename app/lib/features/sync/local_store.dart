@@ -327,6 +327,10 @@ class LocalStore {
     return t == null ? null : List<String>.from(jsonDecode(t));
   }
 
+  /// Keeps the exact route of an activity that is already cached.
+  Future<void> cacheTrack(String userId, String id, List<String> track) =>
+      db.update('cache', {'track': jsonEncode(track)}, where: 'id = ? and user_id = ?', whereArgs: [id, userId]);
+
   Future<void> uncache(String id) => db.delete('cache', where: 'id = ?', whereArgs: [id]);
 
   /// Drops cached copies the server no longer has. Queued work is untouched.
