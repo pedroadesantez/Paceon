@@ -12,6 +12,7 @@ import 'package:paceon/core/shell.dart';
 import 'package:paceon/core/sport.dart';
 import 'package:paceon/core/theme.dart';
 import 'package:paceon/core/widgets/charts.dart';
+import 'package:paceon/core/widgets/route_view.dart';
 import 'package:paceon/core/widgets/ui.dart';
 import 'package:paceon/features/auth/auth_screens.dart';
 import 'package:paceon/features/auth/auth_service.dart';
@@ -132,6 +133,24 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('now satellite'), findsOneWidget);
     expect(find.byType(MapTypeSheet), findsNothing);
+  });
+
+  test('a recording without a usable GPS signal always says so', () {
+    expect(gpsWarning(Signal.good, hasRoute: false), isNull);
+    expect(gpsWarning(Signal.fair, hasRoute: true), isNull);
+    for (final s in [Signal.weak, Signal.searching]) {
+      expect(gpsWarning(s, hasRoute: false), contains('not being recorded yet'));
+      expect(gpsWarning(s, hasRoute: true), contains('signal is lost'));
+    }
+  });
+
+  testWidgets('a missing route explains itself', (t) async {
+    await t.pumpWidget(
+      host(
+        const RoutePreview(polylines: [], color: Colors.green, empty: 'No route: GPS never got a precise position.'),
+      ),
+    );
+    expect(find.textContaining('never got a precise position'), findsOneWidget);
   });
 
   test('chart steps are round', () {

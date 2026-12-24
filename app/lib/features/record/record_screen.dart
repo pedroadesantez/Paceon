@@ -22,6 +22,13 @@ import 'location_source.dart';
 import 'photo_intake.dart';
 import 'recorder.dart';
 
+/// What to tell someone whose route is not being recorded right now. Null when all is well.
+String? gpsWarning(Signal signal, {required bool hasRoute}) => switch (signal) {
+  Signal.good || Signal.fair => null,
+  _ when hasRoute => 'The GPS signal is lost. This part of your route is not being recorded.',
+  _ => 'Your route is not being recorded yet: GPS is still searching. Stay outdoors with a clear view of the sky.',
+};
+
 class RecordScreen extends ConsumerStatefulWidget {
   const RecordScreen({super.key});
   @override
@@ -32,6 +39,7 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
   late final Recorder _r = ref.read(recorderProvider);
   late Sport _sport = _r.engine.sport;
   LocationAccess? _access;
+  LatLngPoint? _lastSeen;
   StreamSubscription<void>? _changes;
   Timer? _clock;
   bool _busy = false;
@@ -65,6 +73,9 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
     final a = await DeviceLocation.access(request: request);
     if (!mounted) return;
     setState(() => _access = a);
+    if (a == LocationAccess.granted && _lastSeen == null) {
+      unawaited(DeviceLocation.lastSeen().then((p) => mounted ? setState(() => _lastSeen = p) : null));
+    }
     if (a == LocationAccess.granted && !_r.active) {
       if (request) _sport = await _lastSport();
       await _r.prepare(_sport);
@@ -83,6 +94,18 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
   }
 
   Future<void> _start() async {
+    if (gpsWarning(_r.engine.signal(_r.now()), hasRoute: false) != null &&
+        !await confirm(
+          context,
+          title: 'GPS is not ready',
+          body:
+              'Your route and distance are recorded only once GPS is precise. That can take a few minutes, and may '
+              'not work indoors. Wait outdoors until it says "GPS good".',
+          action: 'Start anyway',
+          destructive: false,
+        )) {
+      return;
+    }
     // The recording works without it, but the notification lets people see and return to it.
     await Permission.notification.request();
     await ref.read(storeProvider).put('last-sport', _sport.name);
@@ -167,6 +190,10 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
     }
     final fix = _r.lastFix;
     final me = fix == null ? null : (lat: fix.lat, lng: fix.lng);
+    final near = me ?? _lastSeen;
+    final warning = _r.phase == RecordPhase.recording
+        ? gpsWarning(_r.engine.signal(_r.now()), hasRoute: _r.engine.points.isNotEmpty)
+        : null;
     final pinned = [
       for (final p in _r.photos)
         if (p.place != null) p,
@@ -177,7 +204,7 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
           Expanded(
             child: Stack(
               children: [
-                if (me == null)
+                if (near == null)
                   Container(
                     color: c.raised,
                     alignment: Alignment.center,
@@ -186,8 +213,9 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
                 else
                   RouteMap(
                     lines: _lines,
-                    markers: [(me, 'me')],
-                    follow: me,
+                    // No dot until the phone knows where it is now.
+                    markers: [if (me != null) (me, 'me')],
+                    follow: near,
                     photos: [for (final p in pinned) p.place!],
                     onPhoto: (i) => _openPhoto(pinned[i]),
                   ),
@@ -230,7 +258,9 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
                     if (_r.storageError != null)
                       const _Warning('Your phone could not save the latest points. Free up some storage.')
                     else if (active && _r.locationError != null)
-                      const _Warning('Location is off. The clock is running, but distance is not being recorded.'),
+                      const _Warning('Location is off. The clock is running, but distance is not being recorded.')
+                    else if (warning != null)
+                      _Warning(warning),
                     active ? LiveStats(engine: _r.engine, now: _r.now(), units: ref.watch(unitsProvider)) : _picker(),
                     const SizedBox(height: 16),
                     _controls(),

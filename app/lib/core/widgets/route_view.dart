@@ -15,10 +15,13 @@ import '../theme.dart';
 /// The shape of a route, drawn without map tiles. Cheap enough for a scrolling feed and
 /// available offline.
 class RoutePreview extends StatelessWidget {
-  const RoutePreview({super.key, required this.polylines, required this.color, this.height = 160});
+  const RoutePreview({super.key, required this.polylines, required this.color, this.height = 160, this.empty});
   final List<String> polylines;
   final Color color;
   final double height;
+
+  /// Shown when there is no route.
+  final String? empty;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -26,7 +29,12 @@ class RoutePreview extends StatelessWidget {
     width: double.infinity,
     color: context.colors.raised,
     child: polylines.isEmpty
-        ? Center(child: Text('No route to show', style: context.text.labelMedium))
+        ? Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(empty ?? 'No route to show', style: context.text.labelMedium, textAlign: TextAlign.center),
+            ),
+          )
         : Semantics(
             label: 'Route shape',
             child: CustomPaint(

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:geolocator/geolocator.dart';
 
 import '../../core/sport.dart';
+import 'engine/geo.dart';
 import 'engine/track.dart';
 import 'recorder.dart';
 
@@ -20,6 +21,16 @@ class DeviceLocation implements LocationSource {
     // A city-block position cannot measure a run.
     if (await Geolocator.getLocationAccuracy() == LocationAccuracyStatus.reduced) return LocationAccess.approximate;
     return LocationAccess.granted;
+  }
+
+  /// Roughly where the phone was last seen, to show the map before GPS is ready. Never recorded.
+  static Future<LatLngPoint?> lastSeen() async {
+    try {
+      final p = await Geolocator.getLastKnownPosition();
+      return p == null ? null : (lat: p.latitude, lng: p.longitude);
+    } catch (_) {
+      return null;
+    }
   }
 
   @override

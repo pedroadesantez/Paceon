@@ -157,6 +157,9 @@ class _SaveState extends ConsumerState<SaveScreen> {
                     ],
                     color: context.colors.sport(_sport),
                     height: 180,
+                    empty: _r.engine.points.isEmpty
+                        ? 'No route: GPS never got a precise position. Next time, wait outdoors for "GPS good" before you start.'
+                        : 'You did not move far enough to draw a route.',
                   ),
                 ),
                 const SizedBox(height: 16),
