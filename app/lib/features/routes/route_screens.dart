@@ -268,7 +268,9 @@ class RouteScreen extends ConsumerWidget {
                       onPressed: () async {
                         final recorder = ref.read(recorderProvider);
                         if (!recorder.active) await recorder.prepare(r.sport);
-                        recorder.follow(PlannedRoute(id: r.id, name: r.name, polylines: r.polylines));
+                        recorder.follow(
+                          PlannedRoute(id: r.id, name: r.name, polylines: r.polylines, distanceM: r.distance),
+                        );
                         if (context.mounted) unawaited(context.push('/record'));
                       },
                     ),

@@ -9,7 +9,7 @@ import 'engine/route_follower.dart';
 String routeText(RouteFollower f, Units u, {required bool recording, LatLngPoint? here}) {
   final name = f.route.name;
   if (!recording) {
-    final length = '$name, ${u.nearby(f.total)}.';
+    final length = '$name, ${u.nearby(f.length)}.';
     if (here == null) return length;
     final away = haversine(here.lat, here.lng, f.start.lat, f.start.lng);
     return away < RouteFollower.onM ? '$length You are at the start.' : '$length The start is ${u.nearby(away)} away.';

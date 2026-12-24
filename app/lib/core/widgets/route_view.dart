@@ -189,6 +189,7 @@ class RouteMap extends ConsumerStatefulWidget {
     this.onTap,
     this.initial,
     this.inScrollView = false,
+    this.fitPadding = const EdgeInsets.all(40),
   });
   final List<List<LatLngPoint>> lines;
   final List<(LatLngPoint, String)> markers;
@@ -205,6 +206,9 @@ class RouteMap extends ConsumerStatefulWidget {
   final ValueChanged<LatLngPoint>? onTap;
   final LatLngPoint? initial;
   final bool inScrollView;
+
+  /// Kept free around the route when the whole of it is shown.
+  final EdgeInsets fitPadding;
 
   @override
   ConsumerState<RouteMap> createState() => _RouteMapState();
@@ -327,7 +331,14 @@ class _RouteMapState extends ConsumerState<RouteMap> {
       'marks',
       'marks-dots',
       CircleLayerProperties(
-        circleRadius: 7,
+        // Your own dot is larger and ringed in white, unlike the start of a route.
+        circleRadius: [
+          'match',
+          ['get', 'kind'],
+          'me',
+          9,
+          7,
+        ],
         circleColor: [
           'match',
           ['get', 'kind'],
@@ -339,7 +350,13 @@ class _RouteMapState extends ConsumerState<RouteMap> {
           line,
           ink,
         ],
-        circleStrokeColor: ground,
+        circleStrokeColor: [
+          'match',
+          ['get', 'kind'],
+          'me',
+          '#ffffff',
+          ground,
+        ],
         circleStrokeWidth: 3,
       ),
     );
@@ -365,10 +382,10 @@ class _RouteMapState extends ConsumerState<RouteMap> {
           southwest: LatLng(lats.reduce(math.min), lngs.reduce(math.min)),
           northeast: LatLng(lats.reduce(math.max), lngs.reduce(math.max)),
         ),
-        left: 40,
-        right: 40,
-        top: 40,
-        bottom: 40,
+        left: widget.fitPadding.left,
+        right: widget.fitPadding.right,
+        top: widget.fitPadding.top,
+        bottom: widget.fitPadding.bottom,
       ),
     );
   }

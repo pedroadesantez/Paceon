@@ -4,20 +4,27 @@ import 'geo.dart';
 
 /// A saved route chosen to be followed, small enough to keep with the recording.
 class PlannedRoute {
-  PlannedRoute({required this.id, required this.name, required this.polylines})
+  PlannedRoute({required this.id, required this.name, required this.polylines, this.distanceM})
     : lines = [
         for (final l in polylines.map(decodePolyline))
           if (l.length > 1) l,
       ];
 
-  factory PlannedRoute.fromJson(Map<String, dynamic> j) =>
-      PlannedRoute(id: j['id'], name: j['name'], polylines: List<String>.from(j['polylines']));
+  factory PlannedRoute.fromJson(Map<String, dynamic> j) => PlannedRoute(
+    id: j['id'],
+    name: j['name'],
+    polylines: List<String>.from(j['polylines']),
+    distanceM: (j['distance_m'] as num?)?.toDouble(),
+  );
 
   final String id, name;
   final List<String> polylines;
   final List<List<LatLngPoint>> lines;
 
-  Map<String, Object?> toJson() => {'id': id, 'name': name, 'polylines': polylines};
+  /// The saved distance. The line is slightly simplified, so it measures a little less.
+  final double? distanceM;
+
+  Map<String, Object?> toJson() => {'id': id, 'name': name, 'polylines': polylines, 'distance_m': distanceM};
 }
 
 /// [joining] until the route is first reached.
@@ -43,8 +50,13 @@ class RouteFollower {
   final PlannedRoute route;
   final List<({LatLngPoint a, LatLngPoint b, double from, double length})> _legs = [];
 
-  /// The length of the route in metres.
+  /// The length of the line in metres.
   double total = 0;
+
+  double get _scale => total == 0 ? 1 : (route.distanceM ?? total) / total;
+
+  /// The length to show.
+  double get length => total * _scale;
   RouteStatus status = RouteStatus.joining;
 
   /// Metres between the last reading and the nearest part of the route.
@@ -58,7 +70,7 @@ class RouteFollower {
   int _strays = 0;
 
   /// Metres to the end, in the direction of travel.
-  double get left => status == RouteStatus.finished ? 0 : math.max(0, total - (_at ?? 0));
+  double get left => status == RouteStatus.finished ? 0 : math.max(0, total - (_at ?? 0)) * _scale;
 
   LatLngPoint get start => _reversed ? _legs.last.b : _legs.first.a;
   LatLngPoint get end => _reversed ? _legs.first.a : _legs.last.b;

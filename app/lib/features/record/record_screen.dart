@@ -198,6 +198,8 @@ class _RecordState extends ConsumerState<RecordScreen> with WidgetsBindingObserv
                       if (me != null) (me, 'me'),
                     ],
                     planned: route?.route.lines ?? const [],
+                    // Clear of the buttons on top of the map.
+                    fitPadding: EdgeInsets.fromLTRB(48, 120 + MediaQuery.paddingOf(context).top, 88, 56),
                     // The whole route is shown until the start.
                     follow: route != null && !active ? null : near,
                     photos: [for (final p in pinned) p.place!],

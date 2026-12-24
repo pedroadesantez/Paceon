@@ -101,6 +101,16 @@ void main() {
     expect(f.left, closeTo(f.total - 700, 15));
   });
 
+  test('shows the saved distance, not that of the simplified line', () {
+    final r = route(loop),
+        f = RouteFollower(
+          PlannedRoute.fromJson(PlannedRoute(id: r.id, name: r.name, polylines: r.polylines, distanceM: 2100).toJson()),
+        );
+    expect(f.length, closeTo(2100, .1));
+    walk(f, [loop[0], loop[1]], wobble: 0);
+    expect(f.left, closeTo(1575, 4));
+  });
+
   test('survives storage, and a route without a line', () {
     final r = PlannedRoute.fromJson(route(loop).toJson());
     expect((r.name, RouteFollower(r).total.round()), ('River', RouteFollower(route(loop)).total.round()));
